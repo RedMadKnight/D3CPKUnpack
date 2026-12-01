@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import bisect
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from typing import Iterable, Mapping
 
 from . import sno_layout as L
@@ -114,8 +115,8 @@ def set_special_indices(data: bytes, indices: Iterable[int], build: str | None =
     values = sorted(indices)
     order = build_order(tree.build)
     slot = _slot(tree, tree.top, SPECIAL_PAIR_AT)
-    L.set_block(tree, slot.path, struct.pack(f"{order}{len(values)}H", *values))
-    struct.pack_into(order + "I", tree.top.raw, SPECIAL_COUNT_AT, len(values))
+    L.set_block(tree, slot.path, fstruct.pack(f"{order}{len(values)}H", *values))
+    fstruct.pack_into(order + "I", tree.top.raw, SPECIAL_COUNT_AT, len(values))
     return L.write_tree(tree)
 
 
@@ -157,7 +158,7 @@ def derive_cluster_counter(world_data: bytes, build: str | None = None, keep_lar
     view = ByteView(world_data, world.header.order)
     block = view.pair(BODY + SERVER_PAIR_AT).file_offset
     out = bytearray(world_data)
-    struct.pack_into(world.header.order + "i", out, block + NEXT_CLUSTER_AT, value)
+    fstruct.pack_into(world.header.order + "i", out, block + NEXT_CLUSTER_AT, value)
     return bytes(out)
 
 
@@ -171,7 +172,7 @@ RADIUS_MARGIN = 2.0
 
 
 def _f32(value: float) -> float:
-    return struct.unpack("<f", struct.pack("<f", value))[0]
+    return fstruct.unpack("<f", fstruct.pack("<f", value))[0]
 
 
 def actor_appearance(actor_data: bytes, build: str | None = None) -> int:
@@ -203,14 +204,14 @@ def derive_actor_bounds(actor_data: bytes, appearance: bytes, build: str | None 
         out[BODY + ACTOR_SPHERE_AT:BODY + ACTOR_SPHERE_AT + 12] = \
             appearance[BODY + APP_SPHERE_AT:BODY + APP_SPHERE_AT + 12]
     else:
-        struct.pack_into(a_order + "6f", out, BODY + ACTOR_BOX_AT, *pv.f32s(BODY + APP_BOX_AT, 6))
-        struct.pack_into(a_order + "3f", out, BODY + ACTOR_SPHERE_AT, *pv.f32s(BODY + APP_SPHERE_AT, 3))
+        fstruct.pack_into(a_order + "6f", out, BODY + ACTOR_BOX_AT, *pv.f32s(BODY + APP_BOX_AT, 6))
+        fstruct.pack_into(a_order + "3f", out, BODY + ACTOR_SPHERE_AT, *pv.f32s(BODY + APP_SPHERE_AT, 3))
     radius = _f32(pv.f32(BODY + APP_SPHERE_AT + 12) + RADIUS_MARGIN)
-    stored = struct.unpack_from(a_order + "f", actor_data, BODY + ACTOR_SPHERE_AT + 12)[0]
+    stored = fstruct.unpack_from(a_order + "f", actor_data, BODY + ACTOR_SPHERE_AT + 12)[0]
     if keep_larger_radius and stored > radius:
         radius = stored
     if radius != stored or not keep_larger_radius:
-        struct.pack_into(a_order + "f", out, BODY + ACTOR_SPHERE_AT + 12, radius)
+        fstruct.pack_into(a_order + "f", out, BODY + ACTOR_SPHERE_AT + 12, radius)
     return bytes(out)
 
 
@@ -239,10 +240,10 @@ def fsb_decompressed_size(fsb_bytes: bytes) -> int | None:
     None for anything else (not FSB5, e.g. a switch ``.ogg``, or another mode)."""
     if len(fsb_bytes) < 0x44 or fsb_bytes[:4] != b"FSB5":
         return None
-    mode = struct.unpack_from("<I", fsb_bytes, 24)[0]
+    mode = fstruct.unpack_from("<I", fsb_bytes, 24)[0]
     if mode not in (FSB_MODE_VORBIS, FSB_MODE_FRAMES):
         return None
-    word = struct.unpack_from("<Q", fsb_bytes, 60)[0]
+    word = fstruct.unpack_from("<Q", fsb_bytes, 60)[0]
     channels = 2 if word >> 5 & 1 else 1
     return 2 * (word >> 34) * channels
 
@@ -257,7 +258,7 @@ def _sample_decompressed(sample: bytes, original_samples: int | None) -> int | N
         except FormatError:
             return None  # not a valid Ogg stream (W15-B6): keep the stored value (Q505)
     if original_samples is not None and len(sample) >= 0x44 and sample[:4] == b"FSB5" \
-            and struct.unpack_from("<I", sample, 24)[0] == FSB_MODE_FRAMES:
+            and fstruct.unpack_from("<I", sample, 24)[0] == FSB_MODE_FRAMES:
         return SW.sample_info(sample, SW.KIND_FRAMES, original_samples).decompressed_size
     return fsb_decompressed_size(sample)
 
@@ -282,22 +283,22 @@ def update_bank_row(bank: bytes, index: int, fsb_bytes: bytes | None, build: str
         return bytes(bank)
     at = pair.file_offset + index * size
     out = bytearray(bank)
-    struct.pack_into(header.order + "I", out, at + stored_at, len(fsb_bytes))
+    fstruct.pack_into(header.order + "I", out, at + stored_at, len(fsb_bytes))
     value = _sample_decompressed(fsb_bytes, original_samples) if decompressed else None
     if value is not None:
-        struct.pack_into(header.order + "I", out, at + decompressed_at, value)
+        fstruct.pack_into(header.order + "I", out, at + decompressed_at, value)
     if codes:
         from . import sound_write as SW
         info = SW.sample_info(fsb_bytes, None, original_samples)
         compression = SW.compression_code(resolved, info.kind)
         fmt = SW.format_code(info.channels, info.rate_index)
         if resolved == "ps3":
-            struct.pack_into(header.order + "I", out, at + 0x0C, compression)
-            struct.pack_into(header.order + "I", out, at + 0x18, fmt)
+            fstruct.pack_into(header.order + "I", out, at + 0x0C, compression)
+            fstruct.pack_into(header.order + "I", out, at + 0x18, fmt)
         else:
-            word = struct.unpack_from(header.order + "I", out, at + 4)[0]
+            word = fstruct.unpack_from(header.order + "I", out, at + 4)[0]
             word = word & ~(0x3FF << 2 | 0x3FF << 22) & 0xFFFFFFFF | compression << 2 | fmt << 22
-            struct.pack_into(header.order + "I", out, at + 4, word)
+            fstruct.pack_into(header.order + "I", out, at + 4, word)
     return bytes(out)
 
 
@@ -330,7 +331,7 @@ def _kernings(tree: L.SnoTree, size: L.Record) -> tuple[L.PairSlot, list[L.Recor
 
 def kerning_key(record: L.Record, order: str) -> tuple[int, int]:
     """(first code, second code) of a 16-byte kerning record (codes, then X and Y offsets)."""
-    return struct.unpack_from(order + "II", record.raw, 0)
+    return fstruct.unpack_from(order + "II", record.raw, 0)
 
 
 def kerning_pairs(tree: L.SnoTree, point_size: int) -> list[tuple[int, int, int, int]]:
@@ -338,7 +339,7 @@ def kerning_pairs(tree: L.SnoTree, point_size: int) -> list[tuple[int, int, int,
     order = build_order(tree.build)
     _, sizes = _point_sizes(tree)
     _, pairs = _kernings(tree, sizes[point_size])
-    return [struct.unpack_from(order + "IIii", p.raw, 0) for p in pairs]
+    return [fstruct.unpack_from(order + "IIii", p.raw, 0) for p in pairs]
 
 
 def insert_kerning(tree: L.SnoTree, point_size: int, first: int, second: int, x: int = 0, y: int = 0,
@@ -358,7 +359,7 @@ def insert_kerning(tree: L.SnoTree, point_size: int, first: int, second: int, x:
     key = (first & 0xFFFFFFFF, second & 0xFFFFFFFF)
     place = bisect.bisect_left(keys, key)
     record = L.new_record(tree.build, tree.ext, KERNING_RECORD)
-    struct.pack_into(order + "IIii", record.raw, 0, key[0], key[1], x, y)
+    fstruct.pack_into(order + "IIii", record.raw, 0, key[0], key[1], x, y)
     pairs = list(pairs)
     if place < len(keys) and keys[place] == key:
         if not replace:

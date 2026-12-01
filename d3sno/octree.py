@@ -18,6 +18,7 @@ the second primitive form (user data = the sub-object alone, position counted en
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from . import sno_layout as L
@@ -58,7 +59,7 @@ class Octree:
 
 def f32(value: float) -> float:
     """V15-1: ``value`` rounded to float32 (as stored)."""
-    return struct.unpack("<f", struct.pack("<f", value))[0]
+    return fstruct.unpack("<f", fstruct.pack("<f", value))[0]
 
 
 def f32_cube(low, size) -> tuple[tuple[float, float, float], float]:
@@ -314,20 +315,20 @@ def encode_octree(tree: Octree, order: str) -> tuple[bytes, list[bytes], list[by
     """The six counts and the node, leaf and primitive records in the byte order ``order``."""
     for k, value in enumerate(tree.counts):
         _check(value, "I", f"octree count {k}")
-    counts = struct.pack(order + "6I", *tree.counts)
+    counts = fstruct.pack(order + "6I", *tree.counts)
     nodes, leaves, prims = [], [], []
     for low, size, children in tree.nodes:
         for v in (*low, size):
             _check(v, "f", "octree node cube")
-        nodes.append(struct.pack(order + "4f8I", *low, size, *children))
+        nodes.append(fstruct.pack(order + "4f8I", *low, size, *children))
     for low, size, first, count in tree.leaves:
         for v in (*low, size):
             _check(v, "f", "octree leaf cube")
-        leaves.append(struct.pack(order + "4f2I", *low, size, first, count))
+        leaves.append(fstruct.pack(order + "4f2I", *low, size, first, count))
     for user, position in tree.primitives:
         _check(user, "I", "octree primitive user data")
         _check(position, "I", "octree primitive position")
-        prims.append(struct.pack(order + "2I", user, position))
+        prims.append(fstruct.pack(order + "2I", user, position))
     return counts, nodes, leaves, prims
 
 
@@ -356,7 +357,7 @@ def read_octree(tree: L.SnoTree) -> Octree | None:
     """The stored octree of an ``.app`` structure tree; None when it has no nodes."""
     order = "<" if tree.build == "switch" else ">"
     top = tree.top
-    counts = struct.unpack_from(order + "6I", top.raw, COUNTS_AT)
+    counts = fstruct.unpack_from(order + "6I", top.raw, COUNTS_AT)
 
     def records(at):
         value = top.pairs.get(at)
@@ -372,13 +373,13 @@ def read_octree(tree: L.SnoTree) -> Octree | None:
         return None
     out = Octree(maxima=counts[:3], stored_counts=counts[3:])
     for raw in nodes_raw:
-        values = struct.unpack(order + "4f8I", raw)
+        values = fstruct.unpack(order + "4f8I", raw)
         out.nodes.append((values[:3], values[3], values[4:]))
     for raw in leaves_raw:
-        values = struct.unpack(order + "4f2I", raw)
+        values = fstruct.unpack(order + "4f2I", raw)
         out.leaves.append((values[:3], values[3], values[4], values[5]))
     for raw in prims_raw:
-        out.primitives.append(struct.unpack(order + "2I", raw))
+        out.primitives.append(fstruct.unpack(order + "2I", raw))
     return out
 
 

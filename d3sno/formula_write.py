@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from typing import Callable, Mapping
@@ -57,11 +58,11 @@ def _u32(value: int) -> int:
 
 
 def _f32_bits(value: float) -> int:
-    return struct.unpack("<I", struct.pack("<f", to_f32(value)))[0]
+    return fstruct.unpack("<I", fstruct.pack("<f", to_f32(value)))[0]
 
 
 def _bits_f32(bits: int) -> float:
-    return struct.unpack("<f", struct.pack("<I", bits & _MASK))[0]
+    return fstruct.unpack("<f", fstruct.pack("<I", bits & _MASK))[0]
 
 
 # --- W15-A1: record frame ------------------------------------------------------------------
@@ -78,7 +79,7 @@ def formula_record(text: str, code: bytes, build: str) -> bytes:
     if "\0" in text:
         raise FormatError("formula text holds a NUL")
     raw = text.encode("latin-1") + b"\0"
-    head = struct.pack(order + "8I", 0, 0, 0, 0, 0, len(raw), 0, len(code))
+    head = fstruct.pack(order + "8I", 0, 0, 0, 0, 0, len(raw), 0, len(code))
     return head + raw + bytes(-len(raw) % 4) + bytes(code)
 
 
@@ -118,7 +119,7 @@ def disassemble(code: bytes, build: str) -> str:
         if canonical and op == OP_CALL and any(code[args_at + 1:args_at + 4]):
             canonical = False
         if not canonical:
-            lines.append(f"WORD 0x{struct.unpack_from(order + 'I', code, pos)[0]:08X}")
+            lines.append(f"WORD 0x{fstruct.unpack_from(order + 'I', code, pos)[0]:08X}")
             pos += 4
             continue
         name = OP_NAMES[op]
@@ -127,15 +128,15 @@ def disassemble(code: bytes, build: str) -> str:
             known = FUNCTIONS.get(fn)
             lines.append(f"CALL {known[0] if known else fn}")
         elif op == OP_PUSHID:
-            cls, a, b, c = struct.unpack_from(order + "4I", code, args_at)
+            cls, a, b, c = fstruct.unpack_from(order + "4I", code, args_at)
             lines.append(
                 f"PUSHID {cls} {_signed(a)} {_signed(b)} {_signed(c)} ; {class_name(cls, build)}"
             )
         elif op == OP_PUSHID1:
-            (cls,) = struct.unpack_from(order + "I", code, args_at)
+            (cls,) = fstruct.unpack_from(order + "I", code, args_at)
             lines.append(f"PUSHID1 {cls} ; {class_name(cls, build)}")
         elif op == OP_PUSHF:
-            (bits,) = struct.unpack_from(order + "I", code, args_at)
+            (bits,) = fstruct.unpack_from(order + "I", code, args_at)
             lines.append(f"PUSHF 0x{bits:08X} ; {_float_comment(bits)}")
         else:
             lines.append(name)
@@ -183,7 +184,7 @@ def assemble(text: str, build: str) -> bytes:
 
         if mnemonic == "WORD":
             need(1)
-            out += struct.pack(order + "I", _u32(_int(args[0], number)))
+            out += fstruct.pack(order + "I", _u32(_int(args[0], number)))
         elif mnemonic == "BYTES":
             need(1)
             try:
@@ -201,13 +202,13 @@ def assemble(text: str, build: str) -> bytes:
         elif mnemonic == "PUSHID":
             need(4)
             words = [_u32(_int(a, number)) for a in args]
-            out += _opcode_word(OP_PUSHID) + struct.pack(order + "4I", *words)
+            out += _opcode_word(OP_PUSHID) + fstruct.pack(order + "4I", *words)
         elif mnemonic == "PUSHID1":
             need(1)
-            out += _opcode_word(OP_PUSHID1) + struct.pack(order + "I", _u32(_int(args[0], number)))
+            out += _opcode_word(OP_PUSHID1) + fstruct.pack(order + "I", _u32(_int(args[0], number)))
         elif mnemonic == "PUSHF":
             need(1)
-            out += _opcode_word(OP_PUSHF) + struct.pack(order + "I", _float_operand(args[0], number))
+            out += _opcode_word(OP_PUSHF) + fstruct.pack(order + "I", _float_operand(args[0], number))
         elif mnemonic in _MNEMONICS:
             need(0)
             out += _opcode_word(_MNEMONICS[mnemonic])
@@ -732,9 +733,9 @@ def _emit(items, build: str) -> bytes:
     out = bytearray()
     for kind, value in items:
         if kind == "f":
-            out += _opcode_word(OP_PUSHF) + struct.pack(order + "I", value)
+            out += _opcode_word(OP_PUSHF) + fstruct.pack(order + "I", value)
         elif kind == "id":
-            out += _opcode_word(OP_PUSHID) + struct.pack(order + "4I", *value)
+            out += _opcode_word(OP_PUSHID) + fstruct.pack(order + "4I", *value)
         elif kind == "call":
             out += _opcode_word(OP_CALL) + bytes((value, 0, 0, 0))
         else:
@@ -822,13 +823,13 @@ def decompile(code: bytes, build: str, names: FormulaNames | None = None) -> str
         if op == OP_PUSHF:
             if pos + 4 > size:
                 raise FormatError("operand runs past the code", at)
-            (bits,) = struct.unpack_from(order + "I", code, pos)
+            (bits,) = fstruct.unpack_from(order + "I", code, pos)
             pos += 4
             stack.append(_constant_text(bits, lone))
         elif op == OP_PUSHID:
             if pos + 16 > size:
                 raise FormatError("operand runs past the code", at)
-            operands = struct.unpack_from(order + "4I", code, pos)
+            operands = fstruct.unpack_from(order + "4I", code, pos)
             pos += 16
             spelled = names.spell(operands, build)
             stack.append(spelled or "__id_{:X}_{:X}_{:X}_{:X}".format(*operands))

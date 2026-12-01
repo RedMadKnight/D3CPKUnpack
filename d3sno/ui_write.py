@@ -49,6 +49,7 @@ from __future__ import annotations
 import copy
 import re
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass
 
 from . import texture as T
@@ -268,7 +269,7 @@ def new_header(build: str, ext: str, handle: int = 0, revision: int = 0, source_
     version = expected_version(ext, build)
     if version is None:
         raise FormatError(f".{ext} has no version on {build}")
-    return struct.pack(build_order(build) + "7I", SNO_SIGNATURE, version, revision, source_hash,
+    return fstruct.pack(build_order(build) + "7I", SNO_SIGNATURE, version, revision, source_hash,
                        handle & 0xFFFFFFFF, 0, 0)
 
 
@@ -466,8 +467,8 @@ def _norm_record(writer, record: str, value: dict) -> tuple:
         if kind == "prim":
             item = value.get(f[1], _default(kind, f[3]))
             try:
-                packed = struct.pack(writer.order + f[3], *item) if f[3] in ("2i", "4f") else \
-                    struct.pack(writer.order + f[3], item)
+                packed = fstruct.pack(writer.order + f[3], *item) if f[3] in ("2i", "4f") else \
+                    fstruct.pack(writer.order + f[3], item)
             except (struct.error, TypeError):
                 packed = repr(item)
             out.append(packed)
@@ -608,9 +609,9 @@ class _Writer:
     def _pack(self, code: str, at: int, value, name: str) -> None:
         try:
             if code in ("2i", "4f"):
-                struct.pack_into(self.order + code, self.out, at, *value)
+                fstruct.pack_into(self.order + code, self.out, at, *value)
             else:
-                struct.pack_into(self.order + code, self.out, at, value)
+                fstruct.pack_into(self.order + code, self.out, at, value)
         except (struct.error, TypeError) as exc:
             raise FormatError(f"{name}: {value!r} does not fit {code} ({exc})", at) from None
 
@@ -639,7 +640,7 @@ class _Writer:
                 self._fixed(self.records[f[3]][1], value.setdefault(f[1], {}), at + f[2], f"{where}.{f[1]}")
 
     def _set_pair(self, pos: int, at: int | None, size: int) -> None:
-        struct.pack_into(self.order + "II", self.out, pos, 0 if not size else at - BODY, size)
+        fstruct.pack_into(self.order + "II", self.out, pos, 0 if not size else at - BODY, size)
 
     def _array(self, record: str, items: list, pos: int, align: int, where: str) -> None:
         size = self.records[record][0]
@@ -993,7 +994,7 @@ def write_font(font, build: str, derive: bool = True) -> bytes:
     walk_end = writer.run("font", root, header)
     if derive:
         root["custom_data_offset"] = walk_end
-        struct.pack_into(writer.order + "I", writer.out, BODY + 0xD0, walk_end)
+        fstruct.pack_into(writer.order + "I", writer.out, BODY + 0xD0, walk_end)
     return bytes(writer.out)
 
 

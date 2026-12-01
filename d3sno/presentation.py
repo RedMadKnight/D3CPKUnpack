@@ -9,6 +9,7 @@ import csv
 import math
 import random
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -64,7 +65,7 @@ class Path:
     node_kind: str = ""
 
     def _word(self, at: int, fmt: str):
-        return struct.unpack_from(">" + fmt, self.raw, at)[0]
+        return fstruct.unpack_from(">" + fmt, self.raw, at)[0]
 
     @property
     def node_count(self) -> int:
@@ -120,12 +121,12 @@ class Path:
         found = []
         for node in self.nodes:
             if self.node_kind == "color":
-                found.append(PathNode(tuple(node[0:4]), tuple(node[4:8]), struct.unpack(">f", node[8:12])[0]))
+                found.append(PathNode(tuple(node[0:4]), tuple(node[4:8]), fstruct.unpack(">f", node[8:12])[0]))
             elif len(node) == 28:
-                values = struct.unpack(">7f", node)
+                values = fstruct.unpack(">7f", node)
                 found.append(PathNode(values[0:3], values[3:6], values[6]))
             else:
-                found.append(PathNode(*struct.unpack(">3f", node)))
+                found.append(PathNode(*fstruct.unpack(">3f", node)))
         return found
 
     def problems(self) -> list[str]:
@@ -205,7 +206,7 @@ class MusicEntry:
     words: dict[str, int]  # raw u32 words; their types are open
 
     def as_float(self, name: str) -> float:
-        return struct.unpack(">f", struct.pack(">I", self.words[name]))[0]
+        return fstruct.unpack(">f", fstruct.pack(">I", self.words[name]))[0]
 
 
 def parse_music(data: bytes) -> list[MusicEntry]:
@@ -215,7 +216,7 @@ def parse_music(data: bytes) -> list[MusicEntry]:
     if count < 0:
         raise FormatError("negative music count", 0x34)
     return [
-        MusicEntry(dict(zip(MUSIC_FIELDS, struct.unpack(">15I", raw))))
+        MusicEntry(dict(zip(MUSIC_FIELDS, fstruct.unpack(">15I", raw))))
         for raw in _records(view, 0x2C, 60, "music entries", count)
     ]
 
@@ -724,7 +725,7 @@ class FsbSample:
     @property
     def loop(self) -> tuple[int, int] | None:
         chunk = next((c for c in self.chunks if c.type == CHUNK_LOOP), None)
-        return None if chunk is None or len(chunk.data) < 8 else struct.unpack("<II", chunk.data[:8])
+        return None if chunk is None or len(chunk.data) < 8 else fstruct.unpack("<II", chunk.data[:8])
 
     def markers(self) -> list[FsbMarker]:
         """Type-4 chunks: markers of a 4-byte position and a 256-byte name."""
@@ -736,7 +737,7 @@ class FsbSample:
                 raise FormatError(f"marker chunk of {len(chunk.data)} bytes")
             for at in range(0, len(chunk.data), MARKER_SIZE):
                 name = chunk.data[at + 4:at + MARKER_SIZE].split(b"\0")[0].decode("latin-1")
-                found.append(FsbMarker(struct.unpack_from("<I", chunk.data, at)[0], name))
+                found.append(FsbMarker(fstruct.unpack_from("<I", chunk.data, at)[0], name))
         return found
 
     @property
@@ -746,12 +747,12 @@ class FsbSample:
         chunk = next((c for c in self.chunks if c.type == CHUNK_VORBIS), None)
         if chunk is None or len(chunk.data) < 4:
             return None
-        crc = struct.unpack_from("<I", chunk.data, 0)[0]
+        crc = fstruct.unpack_from("<I", chunk.data, 0)[0]
         if len(chunk.data) < 8:
             return crc, []
-        size = struct.unpack_from("<I", chunk.data, 4)[0]
+        size = fstruct.unpack_from("<I", chunk.data, 4)[0]
         table = chunk.data[8:8 + min(size, len(chunk.data) - 8)]
-        pairs = list(struct.iter_unpack("<II", table[:len(table) // 8 * 8]))
+        pairs = list(fstruct.iter_unpack("<II", table[:len(table) // 8 * 8]))
         return crc, pairs
 
 
@@ -798,7 +799,7 @@ class Fsb5:
         if self.mode == MODE_VORBIS:
             out, pos = [], 0
             while pos + 2 <= len(self.data):
-                size = struct.unpack_from("<H", self.data, pos)[0]
+                size = fstruct.unpack_from("<H", self.data, pos)[0]
                 if size == 0:
                     break
                 if pos + 2 + size > len(self.data):
@@ -821,7 +822,7 @@ def fsb5_names(table: bytes, count: int) -> list[str]:
         raise FormatError(f"name table of {len(table)} bytes for {count} names")
     names = []
     for k in range(count):
-        at = struct.unpack_from("<I", table, 4 * k)[0]
+        at = fstruct.unpack_from("<I", table, 4 * k)[0]
         if not 4 * count <= at < len(table):
             raise FormatError(f"name {k} at {at}, outside the name table")
         end = table.find(b"\0", at)
@@ -852,7 +853,7 @@ def fsb5_problems(fsb: "Fsb5", path: str | None = None) -> list[str]:
     else:
         try:
             names = fsb5_names(fsb.name_table, 1)
-            at = struct.unpack_from("<I", fsb.name_table, 0)[0]
+            at = fstruct.unpack_from("<I", fsb.name_table, 0)[0]
             if at != NAME_OFFSET:
                 found.append(f"name offset {at} is not {NAME_OFFSET} (V11-6)")
             last = at + len(names[0].encode("latin-1")) + 1
@@ -899,7 +900,7 @@ def fsb5_name_for_path(path: str) -> str:
 def fsb5_name_table(name: str, headers_size: int) -> bytes:
     """V11-6: a name table for ``name``: the offset word 4, the name and its NUL, then zero bytes
     until the sample data start at a multiple of 32 (60 + ``headers_size`` + table size)."""
-    table = struct.pack("<I", NAME_OFFSET) + name.encode("latin-1") + b"\0"
+    table = fstruct.pack("<I", NAME_OFFSET) + name.encode("latin-1") + b"\0"
     return table + bytes(-(FSB5_HEADER + headers_size + len(table)) % DATA_ALIGN)
 
 
@@ -912,7 +913,7 @@ def write_fsb5(fsb: "Fsb5") -> bytes:
     """An FSB5 file again: header, sample headers, the name table as kept (S11-1), sample data.
     The file ends at the end of the data area (V11-6); ``trailing`` is not written."""
     head = bytearray(fsb.header_raw)
-    struct.pack_into("<III", head, 12, len(fsb.headers_raw), len(fsb.name_table), len(fsb.data_area))
+    fstruct.pack_into("<III", head, 12, len(fsb.headers_raw), len(fsb.name_table), len(fsb.data_area))
     return bytes(head) + fsb.headers_raw + fsb.name_table + fsb.data_area
 
 

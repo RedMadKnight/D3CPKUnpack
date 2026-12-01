@@ -37,6 +37,7 @@ import math
 import os
 import re
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 import urllib.parse
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -70,7 +71,7 @@ LOWPOLY_PREFIX = "lowpoly_"  # G1-1 object names of geo set 1
 
 
 def _f32(value: float) -> float:
-    return struct.unpack("<f", struct.pack("<f", value))[0]
+    return fstruct.unpack("<f", fstruct.pack("<f", value))[0]
 
 
 def _is_int(value) -> bool:
@@ -118,7 +119,7 @@ class GltfDocument:
         offsets, element = _element_layout(kind, size)
         if "bufferView" in acc:
             raw, base, stride = self._view(acc["bufferView"], acc.get("byteOffset", 0), element)
-            values = [tuple(struct.unpack_from("<" + code, raw, base + i * stride + o)[0] for o in offsets)
+            values = [tuple(fstruct.unpack_from("<" + code, raw, base + i * stride + o)[0] for o in offsets)
                       for i in range(count)]
         else:
             values = [tuple(0.0 if code == "f" else 0 for _ in offsets) for _ in range(count)]
@@ -128,11 +129,11 @@ class GltfDocument:
             ind = sparse["indices"]
             icode, isize = _COMPONENTS[ind["componentType"]]
             raw, base, _ = self._view(ind["bufferView"], ind.get("byteOffset", 0), isize, stride_allowed=False)
-            where = [struct.unpack_from("<" + icode, raw, base + k * isize)[0] for k in range(n)]
+            where = [fstruct.unpack_from("<" + icode, raw, base + k * isize)[0] for k in range(n)]
             val = sparse["values"]
             raw, base, _ = self._view(val["bufferView"], val.get("byteOffset", 0), element, stride_allowed=False)
             for k, at in enumerate(where):
-                values[at] = tuple(struct.unpack_from("<" + code, raw, base + k * element + o)[0] for o in offsets)
+                values[at] = tuple(fstruct.unpack_from("<" + code, raw, base + k * element + o)[0] for o in offsets)
         if acc.get("normalized"):
             divisor = _NORMALISED[comp]
             values = [tuple(max(c / divisor, -1.0) for c in row) for row in values]
@@ -179,7 +180,7 @@ def _uri_bytes(uri: str, base_path, what: str) -> bytes:
 def _read_glb(data: bytes) -> tuple[bytes, bytes | None]:
     if len(data) < 12:
         raise FormatError("GLB: shorter than its 12-byte header", 0)
-    magic, version, length = struct.unpack_from("<4sII", data, 0)
+    magic, version, length = fstruct.unpack_from("<4sII", data, 0)
     if magic != GLB_MAGIC:
         raise FormatError("GLB: bad magic", 0)
     if version != 2:
@@ -191,7 +192,7 @@ def _read_glb(data: bytes) -> tuple[bytes, bytes | None]:
     while pos < length:
         if pos + 8 > length:
             raise FormatError("GLB: truncated chunk header", pos)
-        size, kind = struct.unpack_from("<II", data, pos)
+        size, kind = fstruct.unpack_from("<II", data, pos)
         if pos + 8 + size > length:
             raise FormatError(f"GLB: chunk of {size} bytes past the end", pos)
         chunks.append((kind, data[pos + 8:pos + 8 + size], pos))
@@ -328,7 +329,7 @@ def _check_accessor(doc: GltfDocument, i: int) -> None:
     _view_reach(doc, val.get("bufferView"), val.get("byteOffset", 0), element, n, size, f"{what} sparse values", False)
     icode = _COMPONENTS[ind["componentType"]][0]
     raw, base, _ = doc._view(ind["bufferView"], ind.get("byteOffset", 0), isize, stride_allowed=False)
-    where = [struct.unpack_from("<" + icode, raw, base + k * isize)[0] for k in range(n)]
+    where = [fstruct.unpack_from("<" + icode, raw, base + k * isize)[0] for k in range(n)]
     _need(all(a < b for a, b in zip(where, where[1:])), f"{what}: sparse indices do not strictly increase")
     _need(where[-1] < count, f"{what}: sparse index {where[-1]} past count {count}")
 
@@ -395,11 +396,11 @@ def gltf_to_glb(document: dict) -> bytes:
         doc["buffers"][0] = {"byteLength": len(blob)}
     text = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("utf-8")
     text += b" " * (-len(text) % 4)
-    out = struct.pack("<II", len(text), GLB_JSON) + text
+    out = fstruct.pack("<II", len(text), GLB_JSON) + text
     if blob:
         blob += bytes(-len(blob) % 4)
-        out += struct.pack("<II", len(blob), GLB_BIN) + blob
-    return GLB_MAGIC + struct.pack("<II", 2, 12 + len(out)) + out
+        out += fstruct.pack("<II", len(blob), GLB_BIN) + blob
+    return GLB_MAGIC + fstruct.pack("<II", 2, 12 + len(out)) + out
 
 
 # --- OBJ reading (W16-10) ----------------------------------------------------------------------

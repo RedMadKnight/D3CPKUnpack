@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 import zlib
 from dataclasses import dataclass, field
 
@@ -458,7 +459,7 @@ def _decode_dxt(raw: bytes, width: int, height: int, kind: str) -> bytes:
         for bx in range(wb):
             at = (by * wb + bx) * block_size
             colour_at = at + (block_size - 8)
-            c0, c1, bits = struct.unpack_from("<HHI", raw, colour_at)
+            c0, c1, bits = fstruct.unpack_from("<HHI", raw, colour_at)
             palette = _colour_palette(c0, c1, kind == "dxt1" and c0 <= c1)
             pixels = bytearray(64)
             for i in range(16):
@@ -484,7 +485,7 @@ def _expand5(value: int) -> int:
 
 
 def _decode_argb1555(raw: bytes, count: int, big_endian: bool) -> bytes:
-    words = struct.unpack(f"{'>' if big_endian else '<'}{count}H", raw[:count * 2])
+    words = fstruct.unpack(f"{'>' if big_endian else '<'}{count}H", raw[:count * 2])
     out = bytearray(count * 4)
     for i, word in enumerate(words):
         first = _expand5(word >> 10 & 31)
@@ -590,7 +591,7 @@ def sprite_image(tex: TextureFile, sprite: Sprite, level: int = 0) -> Image:
 
 def _png_chunk(kind: bytes, body: bytes) -> bytes:
     crc = zlib.crc32(kind + body) & 0xFFFFFFFF
-    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
+    return fstruct.pack(">I", len(body)) + kind + body + fstruct.pack(">I", crc)
 
 
 def encode_png(image: Image) -> bytes:
@@ -600,7 +601,7 @@ def encode_png(image: Image) -> bytes:
     for y in range(image.height):
         rows.append(0)
         rows += image.rgba[y * stride:(y + 1) * stride]
-    head = struct.pack(">IIBBBBB", image.width, image.height, 8, 6, 0, 0, 0)
+    head = fstruct.pack(">IIBBBBB", image.width, image.height, 8, 6, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", head)
         + _png_chunk(b"IDAT", zlib.compress(bytes(rows))) + _png_chunk(b"IEND", b"")

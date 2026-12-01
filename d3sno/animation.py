@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from .appearance import AppearanceFile, check_float32, gltf_dumps, to_gltf
@@ -145,10 +146,10 @@ def block_keys(perm: Permutation) -> dict[str, object]:
     for an empty block."""
     order = build_order(perm.build)
     keys: dict[str, object] = {
-        "track_hashes": struct.pack(f"{order}{len(perm.track_hashes)}I", *perm.track_hashes),
-        "blend_weights": b"".join(struct.pack(order + "2f", *w) for w in perm.blend_weights),
+        "track_hashes": fstruct.pack(f"{order}{len(perm.track_hashes)}I", *perm.track_hashes),
+        "blend_weights": b"".join(fstruct.pack(order + "2f", *w) for w in perm.blend_weights),
         "attachments": b"".join(bytes(a) for a in perm.attachments),
-        "nonlinear_offsets": b"".join(struct.pack(order + "3f", *row)
+        "nonlinear_offsets": b"".join(fstruct.pack(order + "3f", *row)
                                       for row in perm.nonlinear_offsets),
     }
     for kind in ("translation", "rotation", "scale"):
@@ -607,13 +608,13 @@ def _add_channel(buf, animation: dict, node: int, path: str, times, values, kind
     flat = [component for row in values for component in row]
     check_float32(tuple(flat), f"{path} key")
     size = len(flat)
-    time_data = struct.pack(f"<{len(times)}f", *times)
-    stored = struct.unpack(f"<{len(times)}f", time_data)
+    time_data = fstruct.pack(f"<{len(times)}f", *times)
+    stored = fstruct.unpack(f"<{len(times)}f", time_data)
     sampler = {
         "input": buf.add(
             time_data, _FLOAT, "SCALAR", len(times), minimum=[min(stored)], maximum=[max(stored)],
         ),
-        "output": buf.add(struct.pack(f"<{size}f", *flat), _FLOAT, kind, len(times)),
+        "output": buf.add(fstruct.pack(f"<{size}f", *flat), _FLOAT, kind, len(times)),
         "interpolation": "LINEAR",
     }
     animation["samplers"].append(sampler)

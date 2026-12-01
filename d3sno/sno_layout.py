@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Iterator
@@ -271,7 +272,7 @@ class _Reader(_Walk):
     def slot(self, record: Record, pos: int, slot: PairSlot, path: str) -> None:
         f = slot.field
         at = pos + slot.offset
-        offset, size = struct.unpack_from(self.order + "II", self.data, at)
+        offset, size = fstruct.unpack_from(self.order + "II", self.data, at)
         where = f"{path}{slot.path}"
         record.parsed[slot.offset] = size
         if size == 0:
@@ -335,7 +336,7 @@ class _Writer(_Walk):
         out += bytes(-(len(out) - BODY) % alignment)
 
     def _pair(self, at: int, offset: int, size: int) -> None:
-        struct.pack_into(self.order + "II", self.out, at, offset, size)
+        fstruct.pack_into(self.order + "II", self.out, at, offset, size)
 
     def slot(self, record: Record, pos: int, slot: PairSlot, path: str) -> None:
         f = slot.field
@@ -587,7 +588,7 @@ def _set_words(tree: SnoTree, record: Record, forced: int | None, strict: bool) 
             raise FormatError(f"{record.name}: lists linked to the count word at +0x{word:X} have "
                               f"different counts {sorted(values)} (W14-20)")
         value = values.pop()
-        struct.pack_into(order + ("i" if value < 0 else "I"), record.raw, word, value)
+        fstruct.pack_into(order + ("i" if value < 0 else "I"), record.raw, word, value)
         written += 1
     return written
 

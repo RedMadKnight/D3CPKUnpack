@@ -496,12 +496,18 @@ def cmd_export(args) -> int:
     export = _module("export")
     result = export.export_game(
         args.game_dir, args.out, build=args.build, archives=args.archives, groups=args.groups,
-        all_levels=args.all_levels, skip_existing=args.skip_existing, force=args.force, travel=args.travel)
+        all_levels=args.all_levels, skip_existing=args.skip_existing, force=args.force, travel=args.travel,
+        select=args.select)
     if result.exit_code == export.EXIT_REFUSED:
         print(f"error: {result.message}", file=sys.stderr)
         return result.exit_code
-    for line in result.summary:
-        _print(line)
+    if args.json and result.selected is not None:  # ``64`` ES4: one JSON object in place of the lines
+        import json
+
+        print(json.dumps(result.selected, sort_keys=True))
+    else:
+        for line in result.summary:
+            _print(line)
     if result.message:
         print(f"error: {result.message}", file=sys.stderr)
     return result.exit_code
@@ -611,7 +617,8 @@ def cmd_apply(args) -> int:
             "skin": args.skin, "low_poly": not args.skip_low_poly}
     result = apply.apply_export(args.game_dir, args.export_dir, args.out, build=args.build, dry_run=args.dry_run,
                                 copy_unchanged=args.copy_unchanged, only=args.only, mesh_options=mesh,
-                                force=args.force, jobs=args.jobs, segment=args.segment, profile=args.profile)
+                                force=args.force, jobs=args.jobs, segment=args.segment, profile=args.profile,
+                                select=args.select)
     if result.exit_code == apply.EXIT_REFUSED:
         print(f"error: {result.message}", file=sys.stderr)
         return result.exit_code
@@ -1022,7 +1029,12 @@ def make_parser() -> argparse.ArgumentParser:
     sub.add_argument("game_dir", metavar="GAME_DIR", help="the folder of the .cpk archives and index files")
     sub.add_argument("--out", required=True, metavar="OUT_DIR")
     sub.add_argument("--archives", nargs="+", metavar="PATTERN", help="archive base names, e.g. Act1* Common*")
-    sub.add_argument("--groups", help="comma-separated SNO groups, e.g. app,tex,ani")
+    sub.add_argument("--groups", help="comma-separated SNO groups, e.g. app,tex,ani (with --select: the groups "
+                                      "the walk follows and writes; default acr,ans,app,ani,mat,tex)")
+    sub.add_argument("--select", nargs="+", metavar="NAME",
+                     help="export these files and what a model needs (a CoreTOC name, a handle, EXT:NAME or "
+                          "sno:EXT:HANDLE), added to OUT_DIR's earlier export")
+    sub.add_argument("--json", action="store_true", help="with --select: print one JSON object of the files")
     sub.add_argument("--all-levels", action="store_true", help="also the texture levels after level 0")
     sub.add_argument("--skip-existing", action="store_true",
                      help="keep files whose earlier manifest entry has the same source and hash")
@@ -1067,6 +1079,9 @@ def make_parser() -> argparse.ArgumentParser:
     sub.add_argument("--copy-unchanged", action="store_true",
                      help="also copy every other file of GAME_DIR, so that OUT_DIR is a complete game folder")
     sub.add_argument("--only", help="comma-separated kinds: meshes,textures,text,records,world,collision,anims")
+    sub.add_argument("--select", nargs="+", metavar="NAME",
+                     help="apply only these files of the export (a CoreTOC name, a handle, EXT:NAME or "
+                          "sno:EXT:HANDLE)")
     sub.add_argument("--flip-v", action="store_true")
     sub.add_argument("--lightmap-v-scale", type=float)
     sub.add_argument("--missing", choices=("keep", "empty"), default="keep")

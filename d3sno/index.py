@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from .binary import ByteView, FormatError, build_order
@@ -75,7 +76,7 @@ class CoreToc:
 def _is_ps3_toc(data: bytes) -> bool:
     if len(data) < 4:
         return False
-    return len(data) == 4 + struct.unpack_from(">I", data, 0)[0] * 136
+    return len(data) == 4 + fstruct.unpack_from(">I", data, 0)[0] * 136
 
 
 def parse_core_toc(data: bytes, build: str | None = None) -> CoreToc:

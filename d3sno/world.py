@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from .binary import ByBuild, ByteView, FormatError, Pair
@@ -170,7 +171,7 @@ def _read_marker(view: ByteView, at: int) -> Marker:
     if link_count < 0 or link_pair.size != link_count * LINK_SIZE:
         raise FormatError(f"links size {link_pair.size} for {link_count}", at + 0x44)
     links_raw = view.pair_data(link_pair, at + 0x44, "marker links")
-    links = list(struct.iter_unpack(view.order + "II", links_raw))
+    links = list(fstruct.iter_unpack(view.order + "II", links_raw))
     return Marker(
         r.u32(0), r.u32(8), r.f32s(0x0C, 4), r.f32s(0x1C, 3), r.i32(0x28), r.i32(0x2C),
         view.pair_data(tag_pair, at + 0x30, "marker tag map"), links, view.order,
@@ -199,7 +200,7 @@ def parse_marker_set(data: bytes, build: str | None = None) -> MarkerSet:
     special_raw = view.pair_data(special_pair, _body(0xB4), "special indices")
     return MarkerSet(
         header, resolve_build("mrk", header, build), markers,
-        list(struct.iter_unpack(view.order + "3f", circles_raw)), _bounds(view, 0x90),
+        list(fstruct.iter_unpack(view.order + "3f", circles_raw)), _bounds(view, 0x90),
         view.u32(_body(0xA8)), view.i32(_body(0xAC)),
         list(ByteView(special_raw, view.order).unpack(f"{special_count}H", 0)),
     )

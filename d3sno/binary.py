@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import struct
+import sys
 from dataclasses import dataclass
+from functools import lru_cache
 
 BUILDS = ("ps3", "switch", "x360")
 _ORDERS = {"ps3": ">", "switch": "<", "x360": ">"}
@@ -62,6 +65,145 @@ class Pair:
         return self.offset == 0 and self.size == 0
 
 
+# --- ``65`` AM1, AM2: float32 NaNs by their stored bits ----------------------------------------------------
+
+class F32NaN(float):
+    """``65`` AM1: a NaN read from a float32, with its stored 32 bits (sign bit first) in ``bits``."""
+
+    __slots__ = ("bits",)
+
+    def __new__(cls, bits: int):
+        bits &= 0xFFFFFFFF
+        double = (bits >> 31) << 63 | 0x7FF << 52 | (bits & 0x7FFFFF) << 29
+        value = super().__new__(cls, struct.unpack("<d", struct.pack("<Q", double))[0])
+        value.bits = bits
+        return value
+
+    def __reduce__(self):
+        return (F32NaN, (self.bits,))
+
+    def __repr__(self) -> str:
+        return f"F32NaN(0x{self.bits:08X})"
+
+
+def f32_bits(value: float) -> int:
+    """The float32 bits of a value: a read NaN's stored bits (AM1); any other NaN from the double's own bits."""
+    bits = getattr(value, "bits", None)
+    if isinstance(value, F32NaN) and bits is not None:
+        return bits
+    if value != value:
+        double = struct.unpack("<Q", struct.pack("<d", value))[0]
+        return (double >> 63) << 31 | 0x7F800000 | (double >> 29) & 0x7FFFFF
+    return struct.unpack("<I", struct.pack("<f", value))[0]
+
+
+_COUNT_CODE = re.compile(r"(\d*)([xcbB?hHiIlLqQnNefdspP])")
+
+
+@lru_cache(maxsize=4096)
+def _f32_places(fmt: str) -> tuple:
+    """(value index, byte offset, byte order) of each ``f`` item of a struct format; () when it has none."""
+    if "f" not in fmt:
+        return ()
+    order = fmt[0] if fmt and fmt[0] in "<>!=@" else "@"
+    body = fmt[1:] if fmt and fmt[0] in "<>!=@" else fmt
+    big = order in ">!" or (order in "=@" and sys.byteorder == "big")
+    prefix = order if order != "@" else ""
+    out, index = [], 0
+    for count_text, code in _COUNT_CODE.findall(body.replace(" ", "")):
+        count = int(count_text) if count_text else 1
+        if code in "sp":
+            index += 1
+            prefix += f"{count_text}{code}"
+            continue
+        if code == "x":
+            prefix += f"{count_text}{code}"
+            continue
+        for _ in range(count):
+            if code == "f":
+                out.append((index, struct.calcsize(prefix + "f") - 4, big))
+            prefix += code
+            index += 1
+    return tuple(out)
+
+
+def _keep_nans(fmt: str, values: tuple, data, pos: int) -> tuple:
+    places = _f32_places(fmt)
+    if not places:
+        return values
+    out = None
+    for index, offset, big in places:
+        value = values[index]
+        if value == value:
+            continue
+        if out is None:
+            out = list(values)
+        at = pos + offset
+        out[index] = F32NaN(int.from_bytes(bytes(data[at:at + 4]), "big" if big else "little"))
+    return values if out is None else tuple(out)
+
+
+def _nan_patch(fmt: str, values, packed: bytes) -> bytes:
+    """AM2: every NaN of an ``f`` item written as its 32 bits through an integer."""
+    places = _f32_places(fmt)
+    if not places:
+        return packed
+    out = None
+    for index, offset, big in places:
+        value = values[index]
+        if isinstance(value, float) and value != value:
+            if out is None:
+                out = bytearray(packed)
+            out[offset:offset + 4] = f32_bits(value).to_bytes(4, "big" if big else "little")
+    return packed if out is None else bytes(out)
+
+
+class _FStruct:
+    """``65`` AM1, AM2: ``struct`` with float32 NaNs read and written by their stored bits. Formats without ``f`` go
+    straight to ``struct``."""
+
+    error = struct.error
+    calcsize = staticmethod(struct.calcsize)
+
+    @staticmethod
+    def unpack_from(fmt: str, buffer, offset: int = 0) -> tuple:
+        values = struct.unpack_from(fmt, buffer, offset)
+        if "f" not in fmt:
+            return values
+        return _keep_nans(fmt, values, buffer, offset)
+
+    @staticmethod
+    def unpack(fmt: str, buffer) -> tuple:
+        values = struct.unpack(fmt, buffer)
+        if "f" not in fmt:
+            return values
+        return _keep_nans(fmt, values, buffer, 0)
+
+    @staticmethod
+    def iter_unpack(fmt: str, buffer):
+        if "f" not in fmt:
+            return struct.iter_unpack(fmt, buffer)
+        size = struct.calcsize(fmt)
+        return (_FStruct.unpack_from(fmt, buffer, k * size) for k in range(len(buffer) // size))
+
+    @staticmethod
+    def pack(fmt: str, *values) -> bytes:
+        if "f" not in fmt:
+            return struct.pack(fmt, *values)
+        return _nan_patch(fmt, values, struct.pack(fmt, *values))
+
+    @staticmethod
+    def pack_into(fmt: str, buffer, offset: int, *values) -> None:
+        if "f" not in fmt:
+            struct.pack_into(fmt, buffer, offset, *values)
+            return
+        data = _FStruct.pack(fmt, *values)
+        buffer[offset:offset + len(data)] = data
+
+
+fstruct = _FStruct()
+
+
 class ByteView:
     """Reads values at explicit positions and never past the end of the data."""
 
@@ -78,7 +220,7 @@ class ByteView:
     def unpack(self, fmt: str, pos: int, what: str = "read") -> tuple:
         full = self.order + fmt
         self.need(pos, struct.calcsize(full), what)
-        return struct.unpack_from(full, self.data, pos)
+        return fstruct.unpack_from(full, self.data, pos)  # ``65`` AM1
 
     def u8(self, pos: int, what: str = "read") -> int:
         self.need(pos, 1, what)

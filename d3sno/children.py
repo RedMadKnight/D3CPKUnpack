@@ -9,6 +9,7 @@ parent is otherwise unchanged.
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass
 
 from .animation import (
@@ -64,11 +65,11 @@ def curve_parts(blob: bytes, kind: str, keyframes: int, order: str = CAN_ORDER) 
     if not blob:
         return None
     s = key_width(keyframes)
-    count = struct.unpack_from(order + _FRAME_CODES[s], blob, 0)[0]
+    count = fstruct.unpack_from(order + _FRAME_CODES[s], blob, 0)[0]
     if kind == "rotation":
-        frames = list(struct.unpack_from(f"{order}{count}{_FRAME_CODES[s]}", blob, s))
+        frames = list(fstruct.unpack_from(f"{order}{count}{_FRAME_CODES[s]}", blob, s))
         at = _align(s * (count + 1), 2)
-        raw = struct.unpack_from(f"{order}{count * 4}h", blob, at)
+        raw = fstruct.unpack_from(f"{order}{count * 4}h", blob, at)
         return CurveParts(kind, frames, [tuple(raw[i:i + 4]) for i in range(0, count * 4, 4)])
     codec_byte = blob[s]
     codec = codec_byte if codec_byte in (1, 2) else 4
@@ -77,7 +78,7 @@ def curve_parts(blob: bytes, kind: str, keyframes: int, order: str = CAN_ORDER) 
         frames_at = 2 * s
         if count >= 2:
             base_at = _align(s + 1, 4)
-            base = struct.unpack_from(order + "3f", blob, base_at)
+            base = fstruct.unpack_from(order + "3f", blob, base_at)
             frames_at = base_at + 12
         per_key = 3
     elif kind == "scale":
@@ -85,9 +86,9 @@ def curve_parts(blob: bytes, kind: str, keyframes: int, order: str = CAN_ORDER) 
         per_key = 1
     else:
         raise FormatError(f"curve kind {kind!r}")
-    frames = list(struct.unpack_from(f"{order}{count}{_FRAME_CODES[s]}", blob, frames_at))
+    frames = list(fstruct.unpack_from(f"{order}{count}{_FRAME_CODES[s]}", blob, frames_at))
     at = _align(frames_at + count * s, codec)
-    raw = struct.unpack_from(f"{order}{count * per_key}{_VALUE_CODES[codec]}", blob, at)
+    raw = fstruct.unpack_from(f"{order}{count * per_key}{_VALUE_CODES[codec]}", blob, at)
     return CurveParts(kind, frames, [tuple(raw[i:i + per_key]) for i in range(0, count * per_key, per_key)],
                       codec_byte, tuple(base))
 
@@ -101,29 +102,29 @@ def encode_curve(parts: CurveParts | None, keyframes: int, order: str = CAN_ORDE
         return b""
     s = key_width(keyframes)
     count = len(parts.frames)
-    out = bytearray(struct.pack(order + _FRAME_CODES[s], count))
+    out = bytearray(fstruct.pack(order + _FRAME_CODES[s], count))
 
     def pad(step: int) -> None:
         out.extend(bytes(_align(len(out), step) - len(out)))
 
     if parts.kind == "rotation":
-        out += struct.pack(f"{order}{count}{_FRAME_CODES[s]}", *parts.frames)
+        out += fstruct.pack(f"{order}{count}{_FRAME_CODES[s]}", *parts.frames)
         pad(2)
-        out += struct.pack(f"{order}{count * 4}h", *[x for v in parts.values for x in v])
+        out += fstruct.pack(f"{order}{count * 4}h", *[x for v in parts.values for x in v])
     else:
         out.append(parts.codec_byte)
         if parts.kind == "translation":
             if count >= 2:
                 pad(4)
-                out += struct.pack(order + "3f", *parts.base)
+                out += fstruct.pack(order + "3f", *parts.base)
             else:
                 pad(2 * s)
         else:
             pad(s)
-        out += struct.pack(f"{order}{count}{_FRAME_CODES[s]}", *parts.frames)
+        out += fstruct.pack(f"{order}{count}{_FRAME_CODES[s]}", *parts.frames)
         pad(parts.codec)
         values = [x for v in parts.values for x in v]
-        out += struct.pack(f"{order}{len(values)}{_VALUE_CODES[parts.codec]}", *values)
+        out += fstruct.pack(f"{order}{len(values)}{_VALUE_CODES[parts.codec]}", *values)
     pad(4)
     return bytes(out)
 
@@ -131,7 +132,7 @@ def encode_curve(parts: CurveParts | None, keyframes: int, order: str = CAN_ORDE
 # --- .can (W3-1, W3-2) ----------------------------------------------------------------------------
 
 def _section(raw: bytes) -> bytes:
-    return struct.pack(">I", len(raw)) + raw
+    return fstruct.pack(">I", len(raw)) + raw
 
 
 def _curve_section(blobs: list[bytes], tracks: int) -> bytes:
@@ -149,22 +150,22 @@ def _curve_section(blobs: list[bytes], tracks: int) -> bytes:
             continue
         offset = _align(cursor, BLOB_ALIGN)
         body += bytes(offset - cursor) + blob
-        table += struct.pack(">4I", offset, len(blob), 0, 0)
+        table += fstruct.pack(">4I", offset, len(blob), 0, 0)
         cursor = offset + len(blob)
-    return struct.pack(">I", len(table)) + bytes(table) + bytes(body)
+    return fstruct.pack(">I", len(table)) + bytes(table) + bytes(body)
 
 
 def encode_can_permutation(perm: Permutation | CanPermutation) -> bytes:
     """W3-1: the seven sections of one permutation."""
     bones = len(perm.track_hashes)
     return b"".join((
-        _section(struct.pack(f">{bones}I", *perm.track_hashes)),
-        _section(b"".join(struct.pack(">2f", *w) for w in perm.blend_weights)),
+        _section(fstruct.pack(f">{bones}I", *perm.track_hashes)),
+        _section(b"".join(fstruct.pack(">2f", *w) for w in perm.blend_weights)),
         _curve_section(list(perm.translation_blobs), bones),
         _curve_section(list(perm.rotation_blobs), bones),
         _curve_section(list(perm.scale_blobs), bones),
         _section(b"".join(_attachment(a) for a in perm.attachments)),
-        _section(b"".join(struct.pack(">3f", *row) for row in perm.nonlinear_offsets)),
+        _section(b"".join(fstruct.pack(">3f", *row) for row in perm.nonlinear_offsets)),
     ))
 
 
@@ -210,7 +211,7 @@ def update_ani_counts(ani_data: bytes, ani: AniFile) -> bytes:
         counts = {"bones": len(perm.track_hashes), "blend": len(perm.blend_weights),
                   "keyframes": perm.keyframes, "attachments": len(perm.attachments)}
         for name, at in ANI_COUNTS.items():
-            struct.pack_into(order + "I", out, base + at, counts[name])
+            fstruct.pack_into(order + "I", out, base + at, counts[name])
         perm.bone_count, perm.blend_weight_count = counts["bones"], counts["blend"]
         perm.attachment_count = counts["attachments"]
     return bytes(out)
@@ -245,13 +246,13 @@ def nav_sections(nav: Navigation) -> list[bytes]:
     """W3-4: grid, cells, neighbours, coarse grid, lookups and borders, rows in the file order."""
     order = build_order(nav.build)
     return [
-        b"".join(struct.pack(order + "HH", *row) for row in nav.grid),
-        b"".join(struct.pack(order + "6fHHI", *c.min, *c.max, c.flags, c.neighbour_count, c.first_neighbour)
+        b"".join(fstruct.pack(order + "HH", *row) for row in nav.grid),
+        b"".join(fstruct.pack(order + "6fHHI", *c.min, *c.max, c.flags, c.neighbour_count, c.first_neighbour)
                  for c in nav.cells),
-        b"".join(struct.pack(order + "HH", n.flags, n.cell) for n in nav.neighbours),
-        b"".join(struct.pack(order + "HHH", s.flags, s.count, s.first_lookup) for s in nav.coarse),
-        b"".join(struct.pack(order + "HH", x.flags, x.cell) for x in nav.lookups),
-        b"".join(struct.pack(order + "HH", b.cell, b.sides) for b in nav.borders),
+        b"".join(fstruct.pack(order + "HH", n.flags, n.cell) for n in nav.neighbours),
+        b"".join(fstruct.pack(order + "HHH", s.flags, s.count, s.first_lookup) for s in nav.coarse),
+        b"".join(fstruct.pack(order + "HH", x.flags, x.cell) for x in nav.lookups),
+        b"".join(fstruct.pack(order + "HH", b.cell, b.sides) for b in nav.borders),
     ]
 
 
@@ -297,7 +298,7 @@ def update_scene_counts(scn_data: bytes, nav: Navigation) -> bytes:
     counts = {"cells": len(nav.cells), "neighbours": len(nav.neighbours),
               "lookups": len(nav.lookups), "borders": len(nav.borders)}
     for name, body in SCN_COUNTS.items():
-        struct.pack_into(order + "I", out, 0x10 + body, counts[name])
+        fstruct.pack_into(order + "I", out, 0x10 + body, counts[name])
     h.cell_count, h.neighbour_count = counts["cells"], counts["neighbours"]
     h.lookup_count, h.border_count = counts["lookups"], counts["borders"]
     problems = nav_count_problems(nav)

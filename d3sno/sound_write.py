@@ -15,6 +15,7 @@ Vorbis audio is never encoded here: the caller supplies packets (FSB5) or a whol
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 import zlib
 from dataclasses import dataclass
 from typing import Iterable, Sequence
@@ -78,7 +79,7 @@ def vorbis_data_area(packets: Iterable[bytes]) -> bytes:
     for i, packet in enumerate(packets):
         if not 0 < len(packet) <= 0xFFFF:
             raise FormatError(f"Vorbis packet {i} of {len(packet)} bytes (1..65535)")
-        out += struct.pack("<H", len(packet)) + packet
+        out += fstruct.pack("<H", len(packet)) + packet
     return _pad(bytes(out))
 
 
@@ -133,8 +134,8 @@ def vorbis_seek_table(positions: Sequence[int], offsets: Sequence[int], sample_c
 def vorbis_chunk(setup_crc: int, entries: Iterable[tuple[int, int]] = ()) -> FsbChunk:
     """W15-B4: the type-11 chunk {u32 setup CRC, u32 table size in bytes, entries
     {u32 sample position, u32 byte offset}}; chunk size = 8 + table size (PROVEN)."""
-    table = b"".join(struct.pack("<II", s, o) for s, o in entries)
-    return FsbChunk(CHUNK_VORBIS, struct.pack("<II", setup_crc & 0xFFFFFFFF, len(table)) + table)
+    table = b"".join(fstruct.pack("<II", s, o) for s, o in entries)
+    return FsbChunk(CHUNK_VORBIS, fstruct.pack("<II", setup_crc & 0xFFFFFFFF, len(table)) + table)
 
 
 def vorbis_seek_problems(fsb, allow_unmatched_last: bool = True,
@@ -230,11 +231,11 @@ def build_fsb5(mode: int, rate_index: int, channels: int, sample_count: int, dat
         if not 0 <= chunk.type < 128 or len(chunk.data) > MAX_CHUNK:
             raise FormatError(f"chunk {i}: type {chunk.type}, {len(chunk.data)} bytes")
         more = 1 if i + 1 < len(chunk_list) else 0
-        raw += struct.pack("<I", more | len(chunk.data) << 1 | chunk.type << 25) + chunk.data
+        raw += fstruct.pack("<I", more | len(chunk.data) << 1 | chunk.type << 25) + chunk.data
     word = (1 if chunk_list else 0) | rate_index << 1 | (channels == 2) << 5 | sample_count << 34
-    headers = struct.pack("<Q", word) + bytes(raw)
+    headers = fstruct.pack("<Q", word) + bytes(raw)
     table = fsb5_name_table(name, len(headers))
-    head = b"FSB5" + struct.pack("<8I", FSB5_VERSION, 1, len(headers), len(table), len(area), mode,
+    head = b"FSB5" + fstruct.pack("<8I", FSB5_VERSION, 1, len(headers), len(table), len(area), mode,
                                  FLAG_WORD[mode], 0) + extra
     return head + headers + table + area
 
@@ -321,7 +322,7 @@ def parse_ogg(data: bytes) -> tuple[list[OggPage], bytes]:
     while pos < len(data):
         if data[pos:pos + 4] != b"OggS" or pos + OGG_HEADER > len(data):
             break
-        version, flags, granule, serial, sequence, crc, nseg = struct.unpack_from("<BBqIIIB", data, pos + 4)
+        version, flags, granule, serial, sequence, crc, nseg = fstruct.unpack_from("<BBqIIIB", data, pos + 4)
         if pos + OGG_HEADER + nseg > len(data):
             break
         lacing = tuple(data[pos + OGG_HEADER:pos + OGG_HEADER + nseg])
@@ -361,7 +362,7 @@ def vorbis_identification(packet: bytes) -> tuple[int, int]:
     if len(packet) < 30 or packet[:7] != b"\x01vorbis":
         raise FormatError("not a Vorbis identification header")
     channels = packet[11]
-    rate = struct.unpack_from("<I", packet, 12)[0]
+    rate = fstruct.unpack_from("<I", packet, 12)[0]
     return channels, rate
 
 
@@ -421,9 +422,9 @@ def ogg_page(flags: int, granule: int, serial: int, sequence: int, segments: Seq
         body += packet
     if len(lacing) > 255:
         raise FormatError("too many lacing values for one page")
-    head = b"OggS" + struct.pack("<BBqIIIB", 0, flags, granule, serial, sequence, 0, len(lacing))
+    head = b"OggS" + fstruct.pack("<BBqIIIB", 0, flags, granule, serial, sequence, 0, len(lacing))
     page = bytearray(head + bytes(lacing) + bytes(body))
-    struct.pack_into("<I", page, 22, ogg_crc(bytes(page)))
+    fstruct.pack_into("<I", page, 22, ogg_crc(bytes(page)))
     return bytes(page)
 
 
@@ -566,16 +567,16 @@ def append_bank_row(bank: bytes, row: bytes, build: str | None = None) -> tuple[
     size = len(parsed.rows[0].raw) if parsed.rows else {"ps3": 40}.get(build, 16)
     if len(row) != size:
         raise FormatError(f"row of {len(row)} bytes, {size} expected")
-    if parsed.find(struct.unpack_from(header.order + "I", row, 0)[0]) is not None:
+    if parsed.find(fstruct.unpack_from(header.order + "I", row, 0)[0]) is not None:
         raise FormatError("the row's sample hash is already in the bank")
-    offset, length = struct.unpack_from(header.order + "II", bank, _TABLE_PAIR)
+    offset, length = fstruct.unpack_from(header.order + "II", bank, _TABLE_PAIR)
     if offset == 0 and length == 0:
         offset = len(bank) - 0x10
     if offset + 0x10 + length != len(bank):
         raise FormatError("the sample table is not the last block of the file", _TABLE_PAIR)
     out = bytearray(bank) + row
-    struct.pack_into(header.order + "II", out, _TABLE_PAIR, offset, length + len(row))
-    struct.pack_into(header.order + "i", out, _COUNT_AT[build], len(parsed.rows) + 1)
+    fstruct.pack_into(header.order + "II", out, _TABLE_PAIR, offset, length + len(row))
+    fstruct.pack_into(header.order + "i", out, _COUNT_AT[build], len(parsed.rows) + 1)
     return bytes(out), len(parsed.rows)
 
 
@@ -602,7 +603,7 @@ def parse_frame(frame: bytes) -> SwitchFrame:
     """W15-B7: the fields of one 140-byte frame (little-endian). No decoding."""
     if len(frame) != FRAME_SIZE:
         raise FormatError(f"frame of {len(frame)} bytes, {FRAME_SIZE} expected")
-    pred, shift, h0, h1 = struct.unpack_from("<IIhh", frame, 0)
+    pred, shift, h0, h1 = fstruct.unpack_from("<IIhh", frame, 0)
     samples = []
     for b in frame[12:]:
         for n in (b & 15, b >> 4):
@@ -624,7 +625,7 @@ def write_frame(frame: SwitchFrame) -> bytes:
         if not (-8 <= lo <= 7 and -8 <= hi <= 7):
             raise FormatError(f"sample {i} out of the 4-bit range")
         body.append((lo & 15) | (hi & 15) << 4)
-    return struct.pack("<IIhh", pred, shift, *frame.history) + bytes(body)
+    return fstruct.pack("<IIhh", pred, shift, *frame.history) + bytes(body)
 
 
 def frame_problems(frame: bytes) -> list[str]:

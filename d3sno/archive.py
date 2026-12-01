@@ -7,6 +7,7 @@ import hashlib
 import io
 import os
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 import tempfile
 import threading
 import time
@@ -608,7 +609,7 @@ class CpkArchive:
         parts: list[bytes] = []
         packets: list[Packet] = []
         while end - pos >= 7:
-            low, high, word = struct.unpack_from(h.order + "HHH", data, pos)
+            low, high, word = fstruct.unpack_from(h.order + "HHH", data, pos)
             stored = word & 0x7FFF
             if stored == 0:
                 if low or high or packets:
@@ -1157,7 +1158,7 @@ def _make_packet(plain: bytes, order: str, encrypted: bool, level: int = ZLIB_LE
         stored = encrypt_packet(stored)
     word = len(stored) | (0x8000 if encrypted else 0)
     size = len(plain)
-    return struct.pack(order + "HHH", size & 0xFFFF, size >> 16, word) + stored
+    return fstruct.pack(order + "HHH", size & 0xFFFF, size >> 16, word) + stored
 
 
 def _cut_to_room(stored: bytes, room: int) -> tuple[bytes, int]:
@@ -1259,7 +1260,7 @@ def _pack_stream_into(
         if encrypted:
             stored = encrypt_packet(stored)
         word = len(stored) | (0x8000 if encrypted else 0)
-        slot += struct.pack(order + "HHH", size & 0xFFFF, size >> 16, word) + stored
+        slot += fstruct.pack(order + "HHH", size & 0xFFFF, size >> 16, word) + stored
         pos += size
         number += 1
     if open_slot:
@@ -1486,7 +1487,7 @@ def _write_tables(out, region, version, order, flags, read_sector, comp_sector, 
         raise FormatError("name order does not match the file list")
     blob = bytearray()
     for name in ordered_names:
-        tables += struct.pack(order + "I", len(blob))
+        tables += fstruct.pack(order + "I", len(blob))
         blob += name.encode("latin-1") + b"\0"
     tables += blob
 
@@ -1500,14 +1501,14 @@ def _write_tables(out, region, version, order, flags, read_sector, comp_sector, 
         start = header_sector * read_sector
 
     crc = region.crc & 0xFFFFFFFF
-    header = struct.pack(
+    header = fstruct.pack(
         order + "IIQ12I",
         CPK_MAGIC, version, stream_size, flags, len(entries), len(locations), header_sector,
         size_bits, copies_bits, first_bits, location_bits, location_bits, index_bits, crc,
         read_sector if version == 7 else (word_3c or 0),
     )
     if version == 7:
-        header += struct.pack(order + "II", comp_sector, 0)
+        header += fstruct.pack(order + "II", comp_sector, 0)
     out.write(header + bytes(tables).ljust(start - header_size, b"\0"))
 
 

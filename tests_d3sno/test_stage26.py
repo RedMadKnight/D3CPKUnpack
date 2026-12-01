@@ -143,7 +143,7 @@ class Groups(Base):
 class Version(unittest.TestCase):
     def test_version(self):
         self.assertGreaterEqual(tuple(int(p) for p in d3sno.__version__.split(".")), (0, 26, 0))
-        self.assertEqual(d3sno.STAGE, 26)
+        self.assertGreaterEqual(d3sno.STAGE, 26)
 
 
 if __name__ == "__main__":

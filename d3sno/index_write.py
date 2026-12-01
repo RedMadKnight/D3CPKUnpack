@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Sequence
 
@@ -111,7 +112,7 @@ class SnoIdentity:
         if len(data) < SNO_HEADER_SIZE + 4:
             raise FormatError("SNO file too short for the handle word", SNO_HEADER_SIZE)
         out = bytearray(data)
-        struct.pack_into(order + "I", out, SNO_HEADER_SIZE, self.handle & _U32)
+        fstruct.pack_into(order + "I", out, SNO_HEADER_SIZE, self.handle & _U32)
         return bytes(out)
 
 
@@ -145,13 +146,13 @@ def _write_toc_ps3(entries: list[TocEntry]) -> bytes:
     for a, b in zip(order, order[1:]):
         if handles[a] == handles[b]:
             raise FormatError(f"handle {handles[a]} appears twice (ps3 needs strictly ascending)")
-    out = bytearray(struct.pack(">I", len(entries)))
+    out = bytearray(fstruct.pack(">I", len(entries)))
     for i in order:
         e = entries[i]
         raw = _name_bytes(e.name)
         if len(raw) > PS3_NAME_FIELD:
             raise FormatError(f"name {e.name!r} longer than 128 bytes")
-        out += struct.pack(">II", _u32(e.group), handles[i]) + raw.ljust(PS3_NAME_FIELD, b"\0")
+        out += fstruct.pack(">II", _u32(e.group), handles[i]) + raw.ljust(PS3_NAME_FIELD, b"\0")
     return bytes(out)
 
 
@@ -191,11 +192,11 @@ def _write_toc_switch(entries: list[TocEntry], order: str, totals, top, keep_ord
         names = bytearray()
         records = bytearray()
         for e in block:
-            records += struct.pack(order + "III", _u32(e.group), _u32(e.handle), len(names))
+            records += fstruct.pack(order + "III", _u32(e.group), _u32(e.handle), len(names))
             names += _name_bytes(e.name) + b"\0"
         body += records + names
         body += bytes(-len(body) % 4)
-    header = struct.pack(
+    header = fstruct.pack(
         order + f"{GROUP_SLOTS}I{GROUP_SLOTS}I{GROUP_SLOTS}II",
         *counts, *offsets, *(_u32(t) for t in totals), _u32(top))
     assert len(header) == SWITCH_TOC_HEADER
@@ -316,7 +317,7 @@ def write_x360_tocs(tocs: Mapping[str, object], title_update: Iterable[str] = ()
 def prefetch_bucket(handle: int) -> int:
     """x360 main Prefetch: FNV-1a-32 of the handle's 4 little-endian bytes, & 0x3FFF."""
     value = 0x811C9DC5
-    for byte in struct.pack("<I", handle & _U32):
+    for byte in fstruct.pack("<I", handle & _U32):
         value = ((value ^ byte) * 0x01000193) & _U32
     return value & 0x3FFF
 
@@ -372,12 +373,12 @@ def write_prefetch(parents, build: str | None = None, keep_order: bool = False) 
         raise FormatError("only x360 title-update Prefetch files keep their order")
     order = build_order(build)
     listed, deps = _prefetch_layout(_prefetch_items(parents), build, keep_order)
-    out = bytearray(struct.pack(order + "I", len(listed)))
+    out = bytearray(fstruct.pack(order + "I", len(listed)))
     for p in listed:
-        out += struct.pack(order + "4I", _u32(p.group), _u32(p.handle), p.dep_count, p.first_dep)
-    out += struct.pack(order + "I", len(deps))
+        out += fstruct.pack(order + "4I", _u32(p.group), _u32(p.handle), p.dep_count, p.first_dep)
+    out += fstruct.pack(order + "I", len(deps))
     for g, h in deps:
-        out += struct.pack(order + "II", _u32(g), _u32(h))
+        out += fstruct.pack(order + "II", _u32(g), _u32(h))
     return bytes(out)
 
 
@@ -413,9 +414,9 @@ def write_manifest(manifest, order: str | None = None) -> bytes:
     if order is None:
         raise FormatError("pass a byte order or build")
     o = _order(order)
-    out = bytearray(struct.pack(o + "I", MANIFEST_MAGIC))
+    out = bytearray(fstruct.pack(o + "I", MANIFEST_MAGIC))
     for g, h in entries:
-        out += struct.pack(o + "II", _u32(g), _u32(h))
+        out += fstruct.pack(o + "II", _u32(g), _u32(h))
     return bytes(out)
 
 
@@ -440,9 +441,9 @@ def write_sprite_table(table, order: str | None = None) -> bytes:
             s = Sprite(name_hash, texture, frame)
         rows.append(s)
     rows.sort(key=lambda s: (s.texture_handle & _U32, s.frame & _U32))
-    out = bytearray(struct.pack(o + "I", SPRITE_MAGIC))
+    out = bytearray(fstruct.pack(o + "I", SPRITE_MAGIC))
     for s in rows:
-        out += struct.pack(o + "III", _u32(s.name_hash), _u32(s.texture_handle), _u32(s.frame))
+        out += fstruct.pack(o + "III", _u32(s.name_hash), _u32(s.texture_handle), _u32(s.frame))
     return bytes(out)
 
 
@@ -450,7 +451,7 @@ def write_descriptor_sizes(entries: Sequence[DescriptorSize], order: str = "swit
     """W14-5: magic, then {name[64] NUL-padded, size, 256 words}. The parser does not keep the
     byte order: pass "x360" (or ">") for the big-endian x360 file."""
     o = _order(order)
-    out = bytearray(struct.pack(o + "I", DESCRIPTOR_MAGIC))
+    out = bytearray(fstruct.pack(o + "I", DESCRIPTOR_MAGIC))
     for e in entries:
         if not isinstance(e, DescriptorSize):
             e = DescriptorSize(*e)
@@ -459,14 +460,14 @@ def write_descriptor_sizes(entries: Sequence[DescriptorSize], order: str = "swit
             raise FormatError(f"descriptor name {e.name!r} longer than 64 bytes")
         if len(e.words) != DESCRIPTOR_WORDS:
             raise FormatError(f"descriptor {e.name!r}: {len(e.words)} words, expected 256")
-        out += raw.ljust(DESCRIPTOR_NAME_FIELD, b"\0") + struct.pack(o + "I", _u32(e.size))
-        out += struct.pack(o + f"{DESCRIPTOR_WORDS}I", *(_u32(w) for w in e.words))
+        out += raw.ljust(DESCRIPTOR_NAME_FIELD, b"\0") + fstruct.pack(o + "I", _u32(e.size))
+        out += fstruct.pack(o + f"{DESCRIPTOR_WORDS}I", *(_u32(w) for w in e.words))
     return bytes(out)
 
 
 def write_slo() -> bytes:
     """W14-5: an x360 ``.slo`` file is the magic 0xACBF0004 alone (big-endian)."""
-    return struct.pack(">I", SLO_MAGIC)
+    return fstruct.pack(">I", SLO_MAGIC)
 
 
 # --- W14-6 -----------------------------------------------------------------------------------

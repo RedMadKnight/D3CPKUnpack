@@ -8,6 +8,7 @@ fixed part is kept as it was, with its revision and source hash, and only pairs 
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, replace
 from typing import Mapping
 
@@ -28,13 +29,13 @@ def _align(out: bytearray, alignment: int) -> None:
 
 
 def _put_pair(out: bytearray, order: str, at: int, position: int, size: int) -> None:
-    struct.pack_into(order + "II", out, at, position - 0x10, size)
+    fstruct.pack_into(order + "II", out, at, position - 0x10, size)
 
 
 def _clear_stale_pair(out: bytearray, order: str, at: int) -> None:
     """An emptied block leaves no size behind. An offset with size 0 is left as it was."""
-    if struct.unpack_from(order + "I", out, at + 4)[0]:
-        struct.pack_into(order + "II", out, at, 0, 0)
+    if fstruct.unpack_from(order + "I", out, at + 4)[0]:
+        fstruct.pack_into(order + "II", out, at, 0, 0)
 
 
 def _place_shared(out: bytearray, seen: dict[bytes, int], raw: bytes) -> int:
@@ -62,7 +63,7 @@ def write_stl(strings: text.StringList) -> bytes:
         at = table + i * text.ENTRY_SIZE
         out[at:at + 8] = entry.slot_raw
         _put_pair(out, order, at + 8, position, len(raw))
-        struct.pack_into(order + "II", out, at + 16, entry.label_hash, entry.zero)
+        fstruct.pack_into(order + "II", out, at + 16, entry.label_hash, entry.zero)
     if strings.entries:
         _put_pair(out, order, _STL_ENTRIES_PAIR, table, text.ENTRY_SIZE * len(strings.entries))
     else:
@@ -134,17 +135,17 @@ def write_pow(file: power.PowerFile) -> bytes:
 
 def _formula_bytes(formula: power.Formula, order: str) -> bytes:
     raw = formula.text.encode("latin-1") + b"\0"
-    head = struct.pack(order + "8I", 0, 0, 0, 0, 0, len(raw), 0, len(formula.code))
+    head = fstruct.pack(order + "8I", 0, 0, 0, 0, 0, len(raw), 0, len(formula.code))
     return head + raw + bytes(-len(raw) % 4) + formula.code
 
 
 def _record_bytes(record: power.TagRecord, order: str) -> bytes:
-    head = struct.pack(order + "II", record.type, record.tag)
+    head = fstruct.pack(order + "II", record.type, record.tag)
     if record.type == power.TAG_FORMULA:
         return head + _formula_bytes(record.value, order)
     code = "f" if record.type == power.TAG_FLOAT else "i"
     try:
-        return head + struct.pack(order + code, record.value)
+        return head + fstruct.pack(order + code, record.value)
     except (struct.error, TypeError):
         raise FormatError(f"tag 0x{record.tag:X}: bad value {record.value!r}") from None
 
@@ -152,7 +153,7 @@ def _record_bytes(record: power.TagRecord, order: str) -> bytes:
 def _store_map(file: power.PowerFile, tag_map: power.TagMap) -> None:
     """Serialise an edited map into every map that shares its block."""
     order = build_order(file.build)
-    raw = struct.pack(order + "I", len(tag_map.records))
+    raw = fstruct.pack(order + "I", len(tag_map.records))
     raw += b"".join(_record_bytes(record, order) for record in tag_map.records)
     root = tag_map.shares_with or tag_map.name
     for other in file.maps.values():
@@ -278,7 +279,7 @@ def write_scr(file: scripts.ScriptFile) -> bytes:
     table = len(out)
     size = len(file.messages[0].raw)
     _put_pair(out, order, _SCRIPT_MAP_PAIR, table, size * len(file.messages))
-    struct.pack_into(order + "i", out, _SCRIPT_COUNT, len(file.messages))
+    fstruct.pack_into(order + "i", out, _SCRIPT_COUNT, len(file.messages))
     out += b"".join(message.raw for message in file.messages)
     seen: dict[bytes, int] = {}
     for i, message in enumerate(file.messages):
@@ -392,7 +393,7 @@ class _GamLayout:
                 elif slot.kind == "name":
                     if block is None or not block.data:
                         # V8-X7: an empty name pair is {0, 0}; the cursor is not aligned or used.
-                        struct.pack_into(self.order + "II", out, at, 0, 0)
+                        fstruct.pack_into(self.order + "II", out, at, 0, 0)
                     else:
                         self.place(at, block, _NAME_ALIGN[file.build])
                 else:
@@ -401,7 +402,7 @@ class _GamLayout:
 
     def _array(self, at: int, slot: balance.GamPairSlot, block: balance.GamBlock | None) -> None:
         if block is None or not block.data:
-            struct.pack_into(self.order + "II", self.out, at, 0, 0)
+            fstruct.pack_into(self.order + "II", self.out, at, 0, 0)
             return
         position = self.place(at, block, _ARRAY_ALIGN)
         if position is None:
@@ -502,7 +503,7 @@ def set_row_field(file: balance.BalanceFile, row: int, offset: int, fmt: str, va
             raise FormatError(f"field +0x{offset:X} overlaps a pair; use the block helpers")
     raw = bytearray(target.raw)
     try:
-        struct.pack_into(file.header.order + fmt, raw, offset, value)
+        fstruct.pack_into(file.header.order + fmt, raw, offset, value)
     except struct.error as exc:
         raise FormatError(f"bad value for +0x{offset:X}: {exc}") from None
     target.raw = bytes(raw)
@@ -651,9 +652,9 @@ def set_bone_transform(app: appearance.AppearanceFile, index: int, which: str, v
     if which not in offsets:
         raise FormatError(f"bones on {app.build} have no {which} transform")
     order = app.header.order
-    table = struct.unpack_from(order + "I", app.source, 0x28)[0] + 0x10
+    table = fstruct.unpack_from(order + "I", app.source, 0x28)[0] + 0x10
     at = table + index * _BONE_SIZE[app.build] + offsets[which]
-    struct.pack_into(order + "8f", app.source, at, *value.q, *value.t, value.s)
+    fstruct.pack_into(order + "8f", app.source, at, *value.q, *value.t, value.s)
     app.bones[index] = replace(app.bones[index], **{which: value})
 
 
@@ -661,8 +662,8 @@ def set_hardpoint(app: appearance.AppearanceFile, index: int, rotation, position
     if not 0 <= index < len(app.hardpoints):
         raise FormatError(f"no hardpoint {index}")
     order = app.header.order
-    at = struct.unpack_from(order + "I", app.source, 0xCC)[0] + 0x10 + index * 40 + 12
-    struct.pack_into(order + "7f", app.source, at, *rotation, *position)
+    at = fstruct.unpack_from(order + "I", app.source, 0xCC)[0] + 0x10 + index * 40 + 12
+    fstruct.pack_into(order + "7f", app.source, at, *rotation, *position)
     app.hardpoints[index] = replace(
         app.hardpoints[index], rotation=tuple(rotation), position=tuple(position),
     )
@@ -678,7 +679,7 @@ def set_material_texture(
     block = found.per_look[look][0]
     for i, slot in enumerate(block.textures):
         if slot.type == slot_type:
-            struct.pack_into(app.header.order + "i", app.source, slot.position, handle)
+            fstruct.pack_into(app.header.order + "i", app.source, slot.position, handle)
             block.textures[i] = replace(slot, handle=handle)
             return
     raise FormatError(f"material 0x{material_hash:X} look {look} has no slot type {slot_type}")

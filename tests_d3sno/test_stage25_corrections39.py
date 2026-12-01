@@ -15,7 +15,7 @@ from d3sno import export as X
 from d3sno import json_import as J
 from d3sno import links as K
 from d3sno import sno_layout as L
-from d3sno.binary import build_order
+from d3sno.binary import ByteView, build_order
 from d3sno.datafiles import DATA
 
 BUILDS = C.BUILDS
@@ -105,9 +105,14 @@ class NanBits(unittest.TestCase):
                 self.assertEqual(E.encode(edited, "lit", build, back), data)
 
     def test_texts(self):
-        self.assertEqual(X.plain(struct.unpack("<f", struct.pack("<I", 0x7FFFFFFF))[0]), "nan:7FFFFFFF")
-        self.assertEqual(X.plain(struct.unpack("<f", struct.pack("<I", 0xFFC00000))[0]), "nan:FFC00000")
-        self.assertEqual(X.plain(struct.unpack("<f", struct.pack("<I", 0x7F800001))[0]), "nan:7F800001")
+        # ``65`` AM3: the NaNs come from the library's own float32 reader, not from ``struct.unpack("<f")``, which
+        # quiets a signalling NaN before Python 3.14
+        def read(bits):
+            return ByteView(struct.pack("<I", bits), "<").f32(0)
+
+        self.assertEqual(X.plain(read(0x7FFFFFFF)), "nan:7FFFFFFF")
+        self.assertEqual(X.plain(read(0xFFC00000)), "nan:FFC00000")
+        self.assertEqual(X.plain(read(0x7F800001)), "nan:7F800001")
         self.assertEqual(X.plain(float("nan")), "nan")
         self.assertEqual(X.plain(float("inf")), "inf")
         self.assertEqual(X.plain(float("-inf")), "-inf")

@@ -21,6 +21,7 @@ expansion can give).
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass
 
 from . import texture as T
@@ -129,7 +130,7 @@ def _colour_block(pixels: list[tuple], punch_through: bool) -> bytes:
     opaque = [p for p in pixels if not punch_through or p[3] >= 128]
     transparent = punch_through and len(opaque) < 16
     if not opaque:
-        return struct.pack("<HHI", 0, 0, 0xFFFFFFFF)
+        return fstruct.pack("<HHI", 0, 0, 0xFFFFFFFF)
     # Endpoints: the two texels farthest apart (first such pair in texel order).
     colours = sorted({p[:3] for p in opaque})
     lo = hi = colours[0]
@@ -156,7 +157,7 @@ def _colour_block(pixels: list[tuple], punch_through: bool) -> bytes:
         else:
             index = min(choices, key=lambda k: (_dist(p, palette[k]), k))
         bits |= index << (2 * i)
-    return struct.pack("<HHI", c0, c1, bits)
+    return fstruct.pack("<HHI", c0, c1, bits)
 
 
 def _alpha_block5(pixels: list[tuple]) -> bytes:
@@ -223,7 +224,7 @@ def element_form(image: Image, tex_format: int, build: str) -> bytes:
             r, g, b, a = rgba[i * 4:i * 4 + 4]
             first, last = (_to5(b), _to5(r)) if build == "switch" else (_to5(r), _to5(b))
             words.append((a >= 128) << 15 | first << 10 | _to5(g) << 5 | last)
-        return struct.pack(f"{'>' if build == 'ps3' else '<'}{count}H", *words)
+        return fstruct.pack(f"{'>' if build == 'ps3' else '<'}{count}H", *words)
     if kind == "l8":
         return bytes(rgba[0::4])
     return bytes(rgba[3::4])  # a8
@@ -340,7 +341,7 @@ def switch_layout(tex_format: int, width: int, height: int, levels: int, faces: 
 
 
 def _block_header(data_size: int, data_offset: int, kind: int, index: int) -> bytes:
-    return T.NV_BLOCK_MAGIC + struct.pack("<IQQIII", 36, data_size, data_offset, kind, index, 0)
+    return T.NV_BLOCK_MAGIC + fstruct.pack("<IQQIII", 36, data_size, data_offset, kind, index, 0)
 
 
 def switch_container(tex_format: int, width: int, height: int, levels: int, image: bytes,
@@ -350,16 +351,16 @@ def switch_container(tex_format: int, width: int, height: int, levels: int, imag
     if len(image) != lay.image_size:
         raise FormatError(f"image data of {len(image)} bytes, the layout gives {lay.image_size}")
     offsets = lay.mip_offsets + [0] * (T.MAX_MIPS - len(lay.mip_offsets))
-    info = struct.pack(
+    info = fstruct.pack(
         "<Q8I", lay.image_size, NV_ALIGNMENT, width, height, depth, lay.target,
         T._NV_FORMATS[tex_format], levels, lay.chain,
-    ) + struct.pack(f"<{T.MAX_MIPS}II", *offsets, lay.layout_word) + NV_INFO_TAIL
-    out = bytearray(T.NV_FILE_MAGIC + struct.pack("<III", 16, 1, 1))
+    ) + fstruct.pack(f"<{T.MAX_MIPS}II", *offsets, lay.layout_word) + NV_INFO_TAIL
+    out = bytearray(T.NV_FILE_MAGIC + fstruct.pack("<III", 16, 1, 1))
     out += _block_header(len(info), 36, 2, 0) + info
     out += _block_header(lay.image_size, NV_IMAGE_AT - len(out), 3, 1)
     out += bytes(NV_IMAGE_AT - len(out))
     out += image
-    out += _block_header(24, 36, 5, 2) + bytes(8) + struct.pack("<II", 1, 1) + bytes(8)
+    out += _block_header(24, 36, 5, 2) + bytes(8) + fstruct.pack("<II", 1, 1) + bytes(8)
     return bytes(out)
 
 
@@ -496,7 +497,7 @@ def assemble_texture(build: str, tex_format: int, width: int, height: int, paylo
         words = (0xDEADBEEF, version, head.revision, head.source_hash, head.handle, 0, 0)
     else:
         words = (0xDEADBEEF, expected_version("tex", build), 0, 0, 0, 0, 0)
-    struct.pack_into(order + "7I", fixed, 0, *words)
+    fstruct.pack_into(order + "7I", fixed, 0, *words)
     # Pairs are laid out again by the writer; the 60 payload pairs are zero except the first.
     fixed[T.PAYLOAD_AT:0x220] = bytes(0x220 - T.PAYLOAD_AT)
     fixed[T.FRAME_PAIR_AT:T.FRAME_PAIR_AT + 8] = bytes(8)
@@ -504,9 +505,9 @@ def assemble_texture(build: str, tex_format: int, width: int, height: int, paylo
     fixed[ids_at:ids_at + 8] = bytes(8)
 
     mip_min = template.mip_min if template is not None else 0
-    struct.pack_into(order + "5I", fixed, 0x20, tex_format, width, height, faces, depth)
-    struct.pack_into(order + "I", fixed, WORD_0x34, 0)
-    struct.pack_into(order + "ii", fixed, 0x38, mip_min, mip_min + levels - 1)
+    fstruct.pack_into(order + "5I", fixed, 0x20, tex_format, width, height, faces, depth)
+    fstruct.pack_into(order + "I", fixed, WORD_0x34, 0)
+    fstruct.pack_into(order + "ii", fixed, 0x38, mip_min, mip_min + levels - 1)
 
     if frames is None:
         frame_list = list(template.frames) if template is not None else [TextureFrame(0, 0.0, 0.0, 1.0, 1.0)]
@@ -514,16 +515,16 @@ def assemble_texture(build: str, tex_format: int, width: int, height: int, paylo
         frame_list = [_frame(f) for f in frames]
     if faces == T.CUBE_FACES and len(frame_list) != 1:
         raise FormatError(f"a cube has one frame, not {len(frame_list)}")
-    struct.pack_into(order + "i", fixed, 0x220, len(frame_list))
-    frames_raw = b"".join(struct.pack(order + "I4f", f.hash, f.u0, f.v0, f.u1, f.v1) for f in frame_list)
+    fstruct.pack_into(order + "i", fixed, 0x220, len(frame_list))
+    frames_raw = b"".join(fstruct.pack(order + "I4f", f.hash, f.u0, f.v0, f.u1, f.v1) for f in frame_list)
 
     if (template is not None and template.faces == faces
             and len(template.frames) == len(frame_list)):
-        ids_raw = template.image_ids_raw if same else struct.pack(
+        ids_raw = template.image_ids_raw if same else fstruct.pack(
             f"{order}{len(template.image_ids)}i", *template.image_ids)
     else:
         ids = derived_image_ids(len(frame_list), faces)
-        ids_raw = struct.pack(f"{order}{len(ids)}i", *ids)
+        ids_raw = fstruct.pack(f"{order}{len(ids)}i", *ids)
 
     if depth == VOLUME_SIDE:
         slices = VOLUME_SLICES
@@ -540,7 +541,7 @@ def assemble_texture(build: str, tex_format: int, width: int, height: int, paylo
         (volume_at, "II", *slices),
     )
     for at, fmt, *vals in values:
-        struct.pack_into(order + fmt, fixed, at, *vals)
+        fstruct.pack_into(order + fmt, fixed, at, *vals)
 
     shell = TextureFile(
         header=None, build=build, format=tex_format, width=width, height=height, faces=faces,

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -316,7 +317,7 @@ def pack_permutation(perm: Permutation) -> bytes:
             continue
         flat = [c for row in value for c in row] if attr == "contact_offsets" else (
             list(value) if isinstance(value, (tuple, list)) else [value])
-        struct.pack_into(order + code, raw, at, *flat)
+        fstruct.pack_into(order + code, raw, at, *flat)
     if perm.name != current.name:
         name = perm.name.encode("latin-1")
         if len(name) >= _NAME_SIZE:
@@ -419,16 +420,16 @@ def _head(head, build: str, top_size: int) -> tuple[bytes, bytearray]:
     top = bytearray(top_size)
     if isinstance(head, AniFile):
         h = head.header
-        header = struct.pack(order + "4I", h.signature, h.version, h.revision, h.source_hash)
-        struct.pack_into(order + "3I", top, 0, h.handle, h.runtime_1, h.runtime_2)
-        struct.pack_into(order + "IIi", top, 0x0C, head.flags, head.playback_mode,
+        header = fstruct.pack(order + "4I", h.signature, h.version, h.revision, h.source_hash)
+        fstruct.pack_into(order + "3I", top, 0, h.handle, h.runtime_1, h.runtime_2)
+        fstruct.pack_into(order + "IIi", top, 0x0C, head.flags, head.playback_mode,
                          head.appearance_handle)
         return header, top
     if head is not None:
         raise FormatError("head: the source file's bytes, an AniFile or None")
     version = expected_version("ani", build) or 0
-    header = struct.pack(order + "4I", SNO_SIGNATURE, version, 0, 0)
-    struct.pack_into(order + "i", top, 0x14, -1)  # no appearance
+    header = fstruct.pack(order + "4I", SNO_SIGNATURE, version, 0, 0)
+    fstruct.pack_into(order + "i", top, 0x14, -1)  # no appearance
     return header, top
 
 
@@ -501,7 +502,7 @@ def write_ani(permutations, build: str = "switch", head=None, share_blobs: bool 
     top_size = record_layout(build, "ani", top_name).size
     header, top_raw = _head(head, build, top_size)
     perms = list(permutations)
-    struct.pack_into(order + "I", top_raw, _PERM_COUNT_AT, len(perms))
+    fstruct.pack_into(order + "I", top_raw, _PERM_COUNT_AT, len(perms))
     shared: dict[bytes, Block] = {}
     pool = _BlockPool(share_blocks)
     records = []

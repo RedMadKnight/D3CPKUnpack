@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import math
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Iterable
@@ -267,7 +268,7 @@ def _name_text(raw: bytes) -> str | None:
 
 def _read_block(view: ByteView, row: bytes, at: int, base: int, slot: GamPairSlot) -> GamBlock:
     """Read the block of one pair. ``base`` is the file position of ``row``."""
-    pair = Pair(*struct.unpack_from(view.order + "II", row, at))
+    pair = Pair(*fstruct.unpack_from(view.order + "II", row, at))
     if pair.size == 0:
         return GamBlock(slot.kind, b"")
     data = view.pair_data(pair, base + at, slot.kind)
@@ -305,7 +306,7 @@ def _read_fixed(view: ByteView, result: "BalanceFile") -> None:
 
 def _read_formula_row(raw: bytes, order: str) -> FormulaRow:
     name = raw[:FORMULA_NAME_SIZE].split(b"\0")[0].decode("latin-1")
-    values = struct.unpack_from(f"{order}{FORMULA_COLUMNS}f", raw, FORMULA_NAME_SIZE)
+    values = fstruct.unpack_from(f"{order}{FORMULA_COLUMNS}f", raw, FORMULA_NAME_SIZE)
     return FormulaRow(name, values)
 
 

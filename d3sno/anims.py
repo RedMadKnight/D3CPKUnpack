@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from .binary import ByBuild, ByteView, FormatError, build_order
@@ -72,7 +73,7 @@ def anim_set_problems(anim_set: AnimSet, animations=None, anim_sets=None) -> lis
                 found.append(f"map {tag_map.name}: tag 0x{record.tag:X} repeats (W15-B3a)")
             seen.add(record.tag)
         if tag_map.raw:
-            count = struct.unpack_from(order + "I", tag_map.raw, 0)[0]
+            count = fstruct.unpack_from(order + "I", tag_map.raw, 0)[0]
             if count != len(tag_map.records):
                 found.append(f"map {tag_map.name}: count {count} for {len(tag_map.records)} records")
     parent = anim_set.parent
@@ -89,8 +90,8 @@ def anim_tag_map_bytes(records, build: str) -> bytes:
     {type, tag, value} each."""
     order = build_order(build)
     rows = list(records)
-    return struct.pack(order + "I", len(rows)) + b"".join(
-        struct.pack(order + "IIi", TAG_SNO, tag, value) for tag, value in rows)
+    return fstruct.pack(order + "I", len(rows)) + b"".join(
+        fstruct.pack(order + "IIi", TAG_SNO, tag, value) for tag, value in rows)
 
 
 def append_anim_tag(data: bytes, tag: int, animation: int, weapon: int | None = None,
@@ -112,8 +113,8 @@ def append_anim_tag(data: bytes, tag: int, animation: int, weapon: int | None = 
         raise FormatError(f"tag 0x{tag:X} is already in map {tag_map.name} (W15-B3a)")
     order = build_order(anim_set.build)
     old = tag_map.raw
-    count = struct.unpack_from(order + "I", old, 0)[0] if old else 0
-    new = struct.pack(order + "I", count + 1) + old[4:] + struct.pack(
+    count = fstruct.unpack_from(order + "I", old, 0)[0] if old else 0
+    new = fstruct.pack(order + "I", count + 1) + old[4:] + fstruct.pack(
         order + "IIi", TAG_SNO, tag, animation)
     tree = parse_tree(data, "ans", anim_set.build)
     tree.top.pairs[slot] = PairValue(Block(new))

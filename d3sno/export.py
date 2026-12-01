@@ -22,6 +22,7 @@ import mmap
 import os
 import re
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,6 +49,7 @@ COVERAGE_FORMAT = "d3sno-export-coverage"
 FORMAT_VERSION = 4  # the manifest (``43`` W19-1, ``44`` W20-5, ``46`` W21-1)
 COVERAGE_FORMAT_VERSION = 1
 EXIT_OK, EXIT_STOPPED, EXIT_REFUSED = 0, 1, 2
+SELECT_GROUPS = ("acr", "ans", "app", "ani", "mat", "tex")  # ``64`` ES1: the default ``--groups`` of ``--select``
 # W18-4 to W18-8, in the order the export runs them (textures before the meshes that name them,
 # meshes before the animations that need them).
 # ``55`` W23-7: the 31 effect groups follow, part of the default selection
@@ -98,18 +100,19 @@ class ExportResult:
     exit_code: int
     message: str | None = None  # the refusal, or why the export stopped
     summary: list[str] = field(default_factory=list)  # one line per group, then the totals
+    selected: dict | None = None  # ``64`` ES4: the result of a selected run (``--json``)
 
 
 # --- deterministic JSON -------------------------------------------------------------------------
 
 def f32_text(value: float) -> str:
     """The shortest decimal text that reads back to the same float32 as ``value``."""
-    target = struct.pack("<f", value)
-    single = struct.unpack("<f", target)[0]  # the float32 itself: equal float32 values give equal text
+    target = fstruct.pack("<f", value)
+    single = fstruct.unpack("<f", target)[0]  # the float32 itself: equal float32 values give equal text
     for digits in range(1, 10):
         text_ = f"{single:.{digits}g}"
         try:
-            if struct.pack("<f", float(text_)) == target:
+            if fstruct.pack("<f", float(text_)) == target:
                 break
         except OverflowError:  # ``41`` V26-4: a text just above FLT_MAX is no match; try more digits
             continue
@@ -122,10 +125,11 @@ QUIET_NAN = 0x7FC00000  # ``62`` AJ1: the NaN written as plain ``"nan"``
 
 
 def nan_bits(value: float) -> int:
-    """``62`` AJ1: the float32 bits of a NaN read from a float32 (sign, exponent, the 23 fraction bits), taken from
-    the double's own bits, so the payload does not depend on how the runtime packs a NaN."""
-    bits = struct.unpack("<Q", struct.pack("<d", value))[0]
-    return (bits >> 63) << 31 | 0x7F800000 | (bits >> 29) & 0x7FFFFF
+    """``62`` AJ1: the float32 bits of a NaN read from a float32 (sign, exponent, the 23 fraction bits). ``65`` AM1:
+    a NaN the library read keeps its stored bits (``binary.F32NaN``); any other NaN gives the double's own bits."""
+    from .binary import f32_bits
+
+    return f32_bits(value)
 
 
 def nan_text(value: float) -> str:
@@ -454,7 +458,7 @@ def _tree_boxes(mesh, build: str) -> list:
 def _stored_vertices(mesh) -> list:
     """``53`` AD1: the stored form of every vertex (derived, W18-8): per vertex its three stored float32
     values (relative to the mesh centre) as the 8 hexadecimal digits of their 32 bits, bit-exact."""
-    return [[struct.pack(">f", v).hex().upper() for v in row[:3]] for row in (mesh.vertices or [])]
+    return [[fstruct.pack(">f", v).hex().upper() for v in row[:3]] for row in (mesh.vertices or [])]
 
 
 def _collision_json(data: bytes, build: str) -> dict:
@@ -549,6 +553,30 @@ class _Item:
     differs: list = field(default_factory=list)
 
 
+class _ByName:
+    """``64`` ES1: ``by_handle`` of a read-only group in a selected run: handle -> item through the index name,
+    reading only the files asked for."""
+
+    def __init__(self, run, ext: str) -> None:
+        self.run, self.ext, self.cache = run, ext, {}
+
+    def get(self, handle, default=None):
+        if handle not in self.cache:
+            item = self.run.item_of(group_by_extension(self.ext).id, handle) if isinstance(handle, int) else None
+            self.cache[handle] = item if item is not None and self.run.load(item) and item.handle == handle else None
+        found = self.cache[handle]
+        return default if found is None else found
+
+    def __contains__(self, handle) -> bool:
+        return self.get(handle) is not None
+
+    def __getitem__(self, handle):
+        found = self.get(handle)
+        if found is None:
+            raise KeyError(handle)
+        return found
+
+
 def _open_archive(path: Path):
     handle = open(path, "rb")
     try:
@@ -610,6 +638,10 @@ class _Run:
         self.build = None
         self.memory: dict[str, bytes] | None = None  # ``46`` W21-2: an export in memory
         self.archive_paths: dict[str, Path] = {}  # archive base name -> its file (``46`` W21-6)
+        self.select: list[str] | None = None  # ``64`` ES1: the NAMEs of a selected run
+        self.selected_items: set = set()  # the named files (written whatever ``--groups`` says)
+        self.select_unresolved = 0
+        self.states: list[dict] = []  # ``64`` ES4: (group, handle, path, written / kept) of this run
 
     # --- setup -----------------------------------------------------------------------------
     def close(self) -> None:
@@ -768,7 +800,9 @@ class _Run:
         """``Anim\\<stem>\\0000.can`` beside ``Anim\\<stem>.ani``, ``Scene\\<stem>\\0000.nav`` beside
         ``Scene\\<stem>.scn``: from the archive of the copy used, else any selected archive."""
         name = item.name.rpartition(".")[0] + f"\\0000.{folder_ext}"
-        order = [item.copy.cpk] + [c for _, c in self.archives if c is not item.copy.cpk]
+        pool = [self.all_archives[s] for s in sorted(self.all_archives, key=str.lower)
+                if "cutscene" not in s.lower()] if self.select is not None else [c for _, c in self.archives]
+        order = [item.copy.cpk] + [c for c in pool if c is not item.copy.cpk]  # ``64`` ES2: any archive
         for cpk in order:
             entry = cpk.find(name)
             if entry is not None:
@@ -779,13 +813,162 @@ class _Run:
         return None
 
     def by_handle(self, ext: str):
-        """(handle -> item) of a group, first by sorted name order; read on demand."""
+        """(handle -> item) of a group, first by sorted name order; read on demand. ``64`` ES1: in a selected
+        run a read-only group is looked up by the index name of each handle asked for, so only those are read."""
+        if self.select is not None and ext in _READ_ONLY:
+            return _ByName(self, ext)
         cache: dict[int, _Item] = {}
         for key in sorted(self.items[ext]):
             item = self.items[ext][key]
             if self.load(item) and item.handle not in cache:
                 cache[item.handle] = item
         return cache
+
+    # --- ``64`` ES1, ES2: a selected export -------------------------------------------------------------
+    def stems(self) -> dict:
+        """(ext, stem lower case) -> the items of that name (several for the locales of a string table)."""
+        if not hasattr(self, "_stems"):
+            self._stems: dict[tuple, list] = {}
+            for ext, items in self.items.items():
+                for key in sorted(items):
+                    item = items[key]
+                    stem = item.name.replace("/", "\\").partition("\\")[2].rpartition(".")[0].lower()
+                    self._stems.setdefault((ext, stem), []).append(item)
+        return self._stems
+
+    def item_of(self, group_id: int, handle: int) -> _Item | None:
+        """The file of a node, through the index name of (group, handle): no file is read."""
+        group = group_by_id(group_id)
+        name = self.names.get((group_id & 0xFFFFFFFF, handle & 0xFFFFFFFF)) if group else None
+        if name is None:
+            return None
+        found = self.stems().get((group.extension, name.lower()))
+        return found[0] if found else None
+
+    def resolve_select(self, names) -> list[_Item]:
+        """ES1: each NAME (a CoreTOC name, a handle, ``EXT:NAME`` or a node id ``sno:EXT:HANDLE``) names exactly
+        one file of an export group; else ``ExportRefused`` naming the candidates. Only names are used."""
+        from .links import _parse_id, node_id
+
+        chosen: list[_Item] = []
+        for text in names:
+            text = str(text).strip()
+            candidates: list[_Item] = []
+            node = _parse_id(text) if text.lower().startswith(("sno:", "gbid:")) else None
+            if text.lower().startswith(("sno:", "gbid:")):
+                if node is not None and node[0] == "sno":
+                    item = self.item_of(node[1], node[2])
+                    candidates = [item] if item is not None else []
+            else:
+                ext, sep, rest = text.partition(":")
+                group = group_by_extension(ext.lower()) if sep else None
+                if group is None:
+                    ext, rest = None, text
+                else:
+                    ext = ext.lower()
+                number = int(rest) if rest.lstrip("-").isdigit() else None
+                seen = set()
+                for (g, h), name in sorted(self.names.items()):
+                    grp = group_by_id(g)
+                    if grp is None or (ext is not None and grp.extension != ext):
+                        continue
+                    if (number is not None and h == number & 0xFFFFFFFF) or name.lower() == rest.lower():
+                        for item in self.stems().get((grp.extension, name.lower()), []):
+                            if id(item) not in seen:
+                                seen.add(id(item))
+                                candidates.append(item)
+                for (e, stem), items in sorted(self.stems().items()):
+                    if (ext is None or e == ext) and stem == rest.lower():
+                        for item in items:
+                            if id(item) not in seen:
+                                seen.add(id(item))
+                                candidates.append(item)
+            exportable = [c for c in candidates if c.ext in EXPORT_GROUPS]
+            if not exportable:
+                other = f" (only files of groups that are not exported: {', '.join(sorted({c.ext for c in candidates}))})" \
+                    if candidates else ""
+                raise ExportRefused(f"--select {text!r}: no file of the archives has this name{other}")
+            if len(exportable) > 1:
+                listed = ", ".join(f"{c.ext}:{c.name}" + (f"|{c.locale}" if c.locale else "") for c in exportable[:12])
+                raise ExportRefused(f"--select {text!r} names {len(exportable)} files: {listed}; give one of them")
+            if all(c is not exportable[0] for c in chosen):
+                chosen.append(exportable[0])
+        return chosen
+
+    def select_links(self, item: _Item) -> list[tuple]:
+        """ES2: (path, ("sno", group, handle)) of one read file: ``links_of`` (W24-1, W24-2), plus an actor's
+        appearance and anim set, and an anim set's parent and the animation of every type-2 record of every tag
+        map. −1 and 0 are no links (W24-3)."""
+        from . import links as K
+
+        out: list[tuple] = []
+        if item.ext in K.link_types():
+            try:
+                found = K.links_of(item.data, item.ext, item.build)
+            except (FormatError, struct.error, ValueError, KeyError, IndexError):
+                found = []
+            out.extend((link.path, link.target) for link in found if link.target[0] == "sno")
+        try:
+            if item.ext == "acr":
+                rec = records.parse_record_file(item.data, "acr", item.build).record
+                for name, ext in (("appearance_ref", "app"), ("anim_set_ref", "ans")):
+                    out.append((f"links.{name}", ("sno", group_by_extension(ext).id, rec.get(name))))
+            elif item.ext == "ans":
+                found_set = anims.parse_anim_set(item.data, item.build)
+                out.append(("parent", ("sno", group_by_extension("ans").id, found_set.parent)))
+                ani = group_by_extension("ani").id
+                for tag_map in (found_set.default, *found_set.weapons):
+                    for k, record in enumerate(tag_map.records):
+                        if record.type == 2 and isinstance(record.value, int):
+                            out.append((f"{tag_map.name}.records[{k}]", ("sno", ani, record.value)))
+        except (FormatError, struct.error, ValueError, KeyError, IndexError):
+            pass
+        seen: set = set()
+        kept = []
+        for path, target in out:  # each target once, under the first path that names it
+            if isinstance(target[2], int) and target[2] not in (-1, 0) and target not in seen:
+                seen.add(target)
+                kept.append((path, target))
+        return kept
+
+    def walk(self, start: list[_Item]) -> None:
+        """ES2: breadth first from the named files, following a link only into ``self.groups``; each file read
+        once. Afterwards only the reached files are this run's files (the read-only groups stay listed, for
+        ``by_handle``'s lookups by name)."""
+        reached: list[_Item] = []
+        seen: set[int] = set()
+        queue = list(start)
+        for item in queue:
+            seen.add(id(item))
+        position = 0
+        while position < len(queue):
+            item = queue[position]
+            position += 1
+            reached.append(item)
+            if not self.load(item):
+                continue
+            for path, target in self.select_links(item):
+                group = group_by_id(target[1])
+                if group is None or group.extension not in self.groups:
+                    continue
+                found = self.item_of(target[1], target[2])
+                if found is None:
+                    if item.ext not in effects.GROUPS or (target[1] & 0xFFFFFFFF, target[2] & 0xFFFFFFFF) in self.names:
+                        self.note(item, "link_unresolved", True, None, path=path,
+                                  link={"group": group.extension, "handle": target[2]})
+                        self.select_unresolved += 1
+                    continue
+                if id(found) not in seen:
+                    seen.add(id(found))
+                    queue.append(found)
+        self.selected_items = {id(i) for i in start}
+        keep = {id(i) for i in reached}
+        for ext in self.items:
+            if ext in _READ_ONLY:
+                continue
+            self.items[ext] = {k: v for k, v in self.items[ext].items() if id(v) in keep}
+            if ext in self.coverage:
+                self.coverage[ext]["found"] = sum(len(v.copies) for v in self.items[ext].values())
 
     # --- coverage and output -------------------------------------------------------------------
     def note(self, item: _Item, reason: str, exported: bool, message: str | None = None, **extra) -> None:
@@ -816,6 +999,9 @@ class _Run:
         keep = self.memory is None and self.skip_existing and all(
             self.old.get(path, {}).get("source") == source and isinstance(self.old[path].get("output_hash"), str)
             and (self.out / path).is_file() for path, _, _ in outputs)
+        for entry in entries:  # ``64`` ES4
+            self.states.append({"group": entry["group"], "handle": entry["handle"], "path": entry["path"],
+                                "state": "kept" if keep else "written"})
         if keep:
             for entry in entries:
                 entry["output_hash"] = self.old[entry["path"]]["output_hash"]
@@ -834,7 +1020,7 @@ class _Run:
         """Run one file: FormatError is ``parse_error``; any other exception stops the export."""
         cov = self.coverage[item.ext]
         cov["unique"] += 1
-        if item.ext not in self.groups:
+        if item.ext not in self.groups and id(item) not in self.selected_items:  # ``64`` ES1: named files
             cov["skipped"] += 1
             if item.handle is None:
                 item.handle = self.stem_handle(item)
@@ -1338,10 +1524,106 @@ def _write(target: Path, blob: bytes) -> None:
         raise
 
 
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+
+
+def _earlier_manifest(out: Path, build: str, travel: bool) -> dict | None:
+    """``64`` ES3: the manifest a selected run adds to, or None for a folder without one. One of another
+    format, ``format_version``, build or ``--travel`` (or one that does not read) is refused."""
+    path = out / "manifest.json"
+    if not path.exists():
+        return None
+    old = _read_json(path)
+    if not isinstance(old, dict) or old.get("format") != FORMAT or not isinstance(old.get("entries"), list):
+        raise ExportRefused(f"{path}: not a {FORMAT} manifest; start a new output folder")
+    if old.get("format_version") != FORMAT_VERSION:
+        raise ExportRefused(f"{path}: format version {old.get('format_version')!r}, this export writes "
+                            f"{FORMAT_VERSION}; start a new output folder")
+    if old.get("build") != build:
+        raise ExportRefused(f"{path}: an export of build {old.get('build')!r}, the archives are {build}; "
+                            "start a new output folder")
+    options = old.get("options") if isinstance(old.get("options"), dict) else {}
+    if bool(options.get("travel", False)) != bool(travel):
+        raise ExportRefused(f"{path}: an export with --travel {'on' if options.get('travel') else 'off'}; "
+                            "start a new output folder")
+    return old
+
+
+def _union(old, new):
+    """``64`` ES3: the union of two option lists; None (every archive) wins."""
+    if old is None and new is None:
+        return None
+    if (old is None) != (new is None):
+        return None
+    return sorted(set(old) | set(new), key=str.lower)
+
+
+def _merge_manifest(old: dict | None, new: dict, select: list[str]) -> dict:
+    """``64`` ES3: every earlier entry plus this run's; an entry of this run replaces one with the same group,
+    handle and path. ``options.select`` lists every selected run's NAMEs, earlier first."""
+    options = dict(new["options"])
+    entries = list(new["entries"])
+    if old is not None:
+        mine = {(e["group"], e["handle"], e["path"]) for e in entries}
+        entries += [e for e in old["entries"] if isinstance(e, dict)
+                    and (e.get("group"), e.get("handle"), e.get("path")) not in mine]
+        before = old.get("options") if isinstance(old.get("options"), dict) else {}
+        options["archives"] = _union(before.get("archives"), options.get("archives")) \
+            if "archives" in before else options.get("archives")
+        options["groups"] = sorted(set(before.get("groups") or []) | set(options["groups"]))
+        options["all_levels"] = bool(before.get("all_levels")) or bool(options.get("all_levels"))
+        options["select"] = list(before.get("select") or []) + list(select)
+    else:
+        options["select"] = list(select)
+    entries.sort(key=lambda e: (e["group"], -1 if e["handle"] is None else e["handle"], e["path"]))
+    return {**new, "entries": entries, "options": options,
+            "schemas": {ext: effects.schema(ext) for ext in effects.GROUPS if ext in options["groups"]}}
+
+
+def _file_key(row: dict, ext: str) -> tuple:
+    """A file of a group: its handle, and the locale of a string table."""
+    return (row.get("handle"), (row.get("locale") or None) if ext == "stl" else None)
+
+
+def _merge_coverage(old: dict | None, new: dict, run_entries: list, manifest: dict) -> dict:
+    """``64`` ES3: per group, the rows of the files this run touched (a row of this run, or an entry it wrote)
+    replace the earlier rows of those files; the counts are recomputed from the merged lists: ``exported`` the
+    files with a manifest entry, ``skipped`` the other files with a row that is not ``exported``, and ``found``
+    and ``unique`` their sum (a merged coverage counts files, not copies)."""
+    old_groups = old.get("groups") if isinstance(old, dict) and isinstance(old.get("groups"), dict) else {}
+    groups = {}
+    for ext, cov in new["groups"].items():
+        before = old_groups.get(ext) if isinstance(old_groups.get(ext), dict) else {}
+        touched = {_file_key(r, ext) for r in cov["files"]} | {_file_key(e, ext) for e in run_entries
+                                                                 if e["group"] == ext}
+        files = [r for r in before.get("files", []) if isinstance(r, dict) and _file_key(r, ext) not in touched]
+        files += cov["files"]
+        files.sort(key=lambda f: (-1 if f.get("handle") is None else f["handle"], f.get("archive") or "",
+                                  f.get("locale") or "", f.get("reason") or "", f.get("copy", -1)))
+        exported = {_file_key(e, ext) for e in manifest["entries"] if e["group"] == ext}
+        skipped = {_file_key(r, ext) for r in files if not r.get("exported")} - exported
+        merged = dict(cov) if cov.get("unique") or not before else {**cov, **{
+            k: v for k, v in before.items() if k not in ("found", "unique", "exported", "skipped", "files")}}
+        merged.update({"files": files, "exported": len(exported), "skipped": len(skipped),
+                       "found": len(exported) + len(skipped), "unique": len(exported) + len(skipped)})
+        groups[ext] = merged
+    archives = {a["archive"]: a for a in (old.get("archives") or []) if isinstance(a, dict)}         if isinstance(old, dict) else {}
+    archives.update({a["archive"]: a for a in new["archives"]})
+    totals = {k: sum(g[k] for g in groups.values()) for k in ("found", "unique", "exported", "skipped")}
+    return {**new, "archives": [archives[k] for k in sorted(archives, key=str.lower)], "groups": groups,
+            "totals": totals}
+
+
 def export_game(game_dir, out_dir, *, build=None, archives=None, groups=None, all_levels=False,
-                skip_existing=False, force=False, created: str | None = None, travel=False) -> ExportResult:
+                skip_existing=False, force=False, created: str | None = None, travel=False,
+                select=None) -> ExportResult:
     """W18-10: export the archives of ``game_dir`` into ``out_dir`` (W18-1 to W18-9, ``43`` W19-1
-    to W19-5; ``travel`` adds the W19-5 travel node to every animation file)."""
+    to W19-5; ``travel`` adds the W19-5 travel node to every animation file). ``64`` ES1 to ES4: ``select``
+    (NAMEs) exports the named files and what they need, added to ``out_dir``'s earlier export."""
     game = Path(os.path.abspath(game_dir))
     out = Path(os.path.abspath(out_dir))
     run = None
@@ -1358,11 +1640,21 @@ def export_game(game_dir, out_dir, *, build=None, archives=None, groups=None, al
                                 "into a repository (pass --force to export there anyway)")
         if build is not None and build not in ("ps3", "switch", "x360"):
             raise ExportRefused(f"--build {build!r}: give ps3, switch or x360")
-        chosen = _groups(groups)
+        if select is not None:
+            select = [select] if isinstance(select, str) else [str(s) for s in select]
+            if not select:
+                raise ExportRefused("--select names no file")
+        chosen = _groups(groups if groups is not None or select is None else list(SELECT_GROUPS))
         run = _Run(game, out, archives, chosen, all_levels, skip_existing, build, travel)
         run.open_archives()
         run.read_indexes()
         run.list_files()
+        earlier = None
+        if select is not None:  # ``64``: every refusal before anything is read or written
+            run.select = select
+            start = run.resolve_select(select)
+            earlier = _earlier_manifest(out, run.build, travel)
+            previous = _read_json(out / "coverage.json") if earlier is not None else None
     except ExportRefused as exc:
         if run is not None:
             run.close()
@@ -1372,6 +1664,8 @@ def export_game(game_dir, out_dir, *, build=None, archives=None, groups=None, al
         out.mkdir(parents=True, exist_ok=True)
         run.load_old_manifest()
         try:
+            if select is not None:
+                run.walk(start)
             run.run()
         except _Stopped as exc:
             stopped = exc.info
@@ -1380,10 +1674,22 @@ def export_game(game_dir, out_dir, *, build=None, archives=None, groups=None, al
         stamp = created or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         manifest = run.manifest(stamp)
         coverage = run.coverage_dict(stopped)
+        selected = None
+        if select is not None:  # ``64`` ES3, ES4
+            run_manifest = manifest
+            manifest = _merge_manifest(earlier, manifest, select)
+            coverage = _merge_coverage(previous, coverage, run_manifest["entries"], manifest)
+            states = sorted(run.states, key=lambda s: (s["group"], -1 if s["handle"] is None else s["handle"],
+                                                       s["path"]))
+            selected = {"selected": list(select), "files": states, "unresolved": run.select_unresolved,
+                        "skipped": sum(c["skipped"] for c in run.coverage.values())}
         _write(out / "manifest.json", dumps(manifest))
         _write(out / "coverage.json", dumps(coverage))
     finally:
         run.close()
     code = EXIT_STOPPED if stopped else EXIT_OK
     message = None if not stopped else f"export stopped: {stopped.get('error')}"
-    return ExportResult(manifest, coverage, code, message, run.summary())
+    summary = run.summary()
+    if selected is not None:  # ``64`` ES4
+        summary += [f"select: {s['group']} {s['handle']} {s['path']} {s['state']}" for s in selected["files"]]
+    return ExportResult(manifest, coverage, code, message, summary, selected)

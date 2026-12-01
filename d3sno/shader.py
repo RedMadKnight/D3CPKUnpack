@@ -24,6 +24,7 @@ GPU programs are not compiled. Pass keys cannot be computed: they are copied wit
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 from typing import Sequence
 
@@ -130,7 +131,7 @@ def shader_block(records: Sequence[bytes], build: str) -> bytes:
     table = bytearray()
     cursor = 0
     for raw in records:
-        table += struct.pack(order + "II", cursor, len(raw))
+        table += fstruct.pack(order + "II", cursor, len(raw))
         cursor += len(raw)
     return bytes(table) + b"".join(bytes(r) for r in records)
 
@@ -191,9 +192,9 @@ def _read_pass(record: sno_layout.Record, index: int, build: str, order: str) ->
         problems.append(f"pass {index}: stage list of {len(stages_raw)} bytes")
     stages = []
     for k in range(len(stages_raw) // STAGE_SIZE):
-        words = struct.unpack_from(order + "5If", stages_raw, k * STAGE_SIZE)
+        words = fstruct.unpack_from(order + "5If", stages_raw, k * STAGE_SIZE)
         stages.append(TextureStage(words[0], tuple(words[1:4]), words[4], words[5]))
-    stage_count = struct.unpack_from(order + "I", record.raw, STAGE_COUNT_AT)[0]
+    stage_count = fstruct.unpack_from(order + "I", record.raw, STAGE_COUNT_AT)[0]
     if stage_count != len(stages):
         problems.append(f"pass {index}: stage count {stage_count}, {len(stages)} stages")
     for at in _EMPTY_ARRAYS_AT[build]:
@@ -202,8 +203,8 @@ def _read_pass(record: sno_layout.Record, index: int, build: str, order: str) ->
     vertex_at, pixel_at = _KEYS_AT[build]
     shader_pass = ShaderPass(
         index, record, stage_count, stages, _block_data(record, _PASS_TAGS_AT[build]),
-        struct.unpack_from(order + "I", record.raw, vertex_at)[0],
-        struct.unpack_from(order + "I", record.raw, pixel_at)[0],
+        fstruct.unpack_from(order + "I", record.raw, vertex_at)[0],
+        fstruct.unpack_from(order + "I", record.raw, pixel_at)[0],
     )
     return shader_pass, problems
 
@@ -212,7 +213,7 @@ def _from_tree(tree: sno_layout.SnoTree, source_length: int | None = None) -> Sh
     build = tree.build
     order = build_order(build)
     top = tree.top
-    pass_count = struct.unpack_from(order + "I", top.raw, _PASS_COUNT_AT[build])[0]
+    pass_count = fstruct.unpack_from(order + "I", top.raw, _PASS_COUNT_AT[build])[0]
     problems = list(tree.notes)
     passes = []
     for i, record in enumerate(_pass_records(tree)):
@@ -230,7 +231,7 @@ def _from_tree(tree: sno_layout.SnoTree, source_length: int | None = None) -> Sh
     programs = shader_records(block, len(passes), build) if block else []
     if build == "x360":
         problems += x360_head_problems(programs)
-    flags = struct.unpack_from(order + "I", top.raw, FLAGS_AT)[0]
+    flags = fstruct.unpack_from(order + "I", top.raw, FLAGS_AT)[0]
     return ShaderFile(build, tree, flags, pass_count, passes, block, programs, problems)
 
 
@@ -340,7 +341,7 @@ def set_shader_map_link(shm: sno_layout.SnoTree, use_tag: int, handle: int) -> i
             if record.type != TAG_SNO:
                 raise FormatError(f"use 0x{use_tag:X} is a type-{record.type} record, not a handle")
             data = bytearray(raw)
-            struct.pack_into(build_order(shm.build) + "i", data, record.offset - 0x10 + 8, handle)
+            fstruct.pack_into(build_order(shm.build) + "i", data, record.offset - 0x10 + 8, handle)
             shm.top.pairs[SHM_TAGS_AT] = sno_layout.PairValue(sno_layout.Block(bytes(data)))
             return record.value
     raise FormatError(f"the shader map has no use 0x{use_tag:X}")

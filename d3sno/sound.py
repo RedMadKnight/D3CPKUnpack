@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass
 
 from .binary import ByBuild, ByteView, FormatError, build_order
@@ -117,9 +118,9 @@ def bank_row_values(raw: bytes, build: str) -> BankRowValues:
     if len(raw) != _ROW[build]:
         raise FormatError(f"{build} sample row of {len(raw)} bytes, {_ROW[build]} expected")
     if build == "ps3":
-        h, ver, tmp, comp, quality, dec, fmt, _, stored, _ = struct.unpack(order + "10I", raw)
+        h, ver, tmp, comp, quality, dec, fmt, _, stored, _ = fstruct.unpack(order + "10I", raw)
         return BankRowValues(h, comp, fmt, quality, dec, stored, bool(ver), bool(tmp))
-    h, word, dec, stored = struct.unpack(order + "4I", raw)
+    h, word, dec, stored = fstruct.unpack(order + "4I", raw)
     return BankRowValues(h, word >> 2 & 0x3FF, word >> 22 & 0x3FF, word >> 12 & 0x3FF, dec, stored,
                          bool(word & 1), bool(word >> 1 & 1))
 
@@ -129,10 +130,10 @@ def pack_bank_row(values: BankRowValues, build: str) -> bytes:
     order = build_order(build)
     v = values
     if build == "ps3":
-        return struct.pack(order + "10I", v.hash, int(v.verified), int(v.temporary), v.compression,
+        return fstruct.pack(order + "10I", v.hash, int(v.verified), int(v.temporary), v.compression,
                            v.quality, v.decompressed_size, v.format, 0, v.stored_size, 0)
     for name, value in (("compression", v.compression), ("quality", v.quality), ("format", v.format)):
         if not 0 <= value < 1 << 10:
             raise FormatError(f"{name} {value} does not fit 10 bits")
     word = int(v.verified) | int(v.temporary) << 1 | v.compression << 2 | v.quality << 12 | v.format << 22
-    return struct.pack(order + "4I", v.hash, word, v.decompressed_size, v.stored_size)
+    return fstruct.pack(order + "4I", v.hash, word, v.decompressed_size, v.stored_size)

@@ -49,6 +49,7 @@ from __future__ import annotations
 import bisect
 import io
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 import zlib
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Sequence
@@ -177,10 +178,10 @@ def stored_block_length(piece_size: int, start: int) -> tuple[int, bool]:
 
 def stored_stream(rest: bytes, block: int, final: bool) -> bytes:
     """A6: ``78 01``, one stored-block header, the block, and the Adler-32 when final."""
-    header = bytes((1 if final else 0,)) + struct.pack("<HH", block & 0xFFFF, ~block & 0xFFFF)
+    header = bytes((1 if final else 0,)) + fstruct.pack("<HH", block & 0xFFFF, ~block & 0xFFFF)
     body = STORED_HEADER + header + rest[:block]
     if final:
-        body += struct.pack(">I", zlib.adler32(rest[:block]) & 0xFFFFFFFF)
+        body += fstruct.pack(">I", zlib.adler32(rest[:block]) & 0xFFFFFFFF)
     return body
 
 
@@ -340,7 +341,7 @@ def _packets_in(pieces, levels, comp_sector, encrypted, source, compress, compre
                                         stored, is_encrypted, kept))
             kept_total += kept
             last_encrypted = is_encrypted
-            slot += struct.pack(ORDER + "HHH", declared & 0xFFFF, declared >> 16, word) + written
+            slot += fstruct.pack(ORDER + "HHH", declared & 0xFFFF, declared >> 16, word) + written
             position += declared
             stream_pos += declared
             if cut or comp_sector - len(slot) < MIN_PACKET_ROOM:
@@ -531,7 +532,7 @@ def _segments(region, pieces, flags, comp_sector, levels, encrypted, source, com
     packed = _Packed([], offsets, None if last_slot is None else bytearray(last_slot), 0, last_encrypted)
     tail = bytes(last_slot) if last_slot is not None else b""
     if flags & FLAG_COMPACT:  # A7, flag 10
-        end = struct.pack(ORDER + "HHH", 0, 0, 0x8000 if last_encrypted else 0)
+        end = fstruct.pack(ORDER + "HHH", 0, 0, 0x8000 if last_encrypted else 0)
         if comp_sector - len(tail) >= len(end):
             region.write(tail + end)
         else:
@@ -557,7 +558,7 @@ def _region(region, pieces, flags, comp_sector, levels, encrypted, source, compr
                       emit=region.write, keep_plans=keep_plans, workers=workers)
     last_slot = bytes(packed.last_slot) if packed.last_slot is not None else b""
     if flags & FLAG_COMPACT:  # A7, flag 10: an empty header ends the file inside the slot
-        end = struct.pack(ORDER + "HHH", 0, 0, 0x8000 if packed.last_encrypted else 0)
+        end = fstruct.pack(ORDER + "HHH", 0, 0, 0x8000 if packed.last_encrypted else 0)
         if comp_sector - len(last_slot) >= len(end):
             region.write(last_slot + end)
         else:
@@ -601,7 +602,7 @@ def _x360_tables(out, region, sector_offsets, flags, read_sector, comp_sector, b
         tables += bits.finish()
     blob = bytearray()
     for name in files:  # A2: name offsets follow the file order, the blob is in hash order
-        tables += struct.pack(ORDER + "I", len(blob))
+        tables += fstruct.pack(ORDER + "I", len(blob))
         blob += name.encode("latin-1") + ZERO
     tables += blob
 
@@ -612,11 +613,11 @@ def _x360_tables(out, region, sector_offsets, flags, read_sector, comp_sector, b
         header_sector = (tables_end + read_sector - 1) // read_sector
         start = header_sector * read_sector
     crc = region.crc & 0xFFFFFFFF
-    header = struct.pack(
+    header = fstruct.pack(
         ORDER + "IIQ12I", CPK_MAGIC, 7, stream_size, flags, len(files), len(locations),
         header_sector, size_bits, copies_bits, first_bits, location_bits, location_bits,
         index_bits, crc, read_sector,
-    ) + struct.pack(ORDER + "II", comp_sector, 0)
+    ) + fstruct.pack(ORDER + "II", comp_sector, 0)
     out.write(header + bytes(tables).ljust(start - HEADER_SIZE, ZERO))
 
 

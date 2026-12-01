@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 from typing import Mapping
 
@@ -116,9 +117,9 @@ def decode(code: bytes, build: str) -> list[Instruction]:
         if opcode == 1:
             operands = (code[args_at],)
         elif opcode == 6:
-            operands = struct.unpack_from(order + "f", code, args_at)
+            operands = fstruct.unpack_from(order + "f", code, args_at)
         elif words:
-            operands = struct.unpack_from(f"{order}{words}I", code, args_at)
+            operands = fstruct.unpack_from(f"{order}{words}I", code, args_at)
         else:
             operands = ()
         result.append(Instruction(pos, opcode, name, operands))
@@ -455,13 +456,13 @@ def _execute(
                 raise _Failed(exc.message, at) from None
             run.push(value, at)
         elif op == 4:
-            cls = struct.unpack_from(order + "I", code, at + 4)[0]
+            cls = fstruct.unpack_from(order + "I", code, at + 4)[0]
             run.push(_identifier(cls, 0, 0, 0, build, ctx, power, depth, strict, run, at), at)
         elif op == 5:
-            cls, a, b, c = struct.unpack_from(order + "4I", code, at + 4)
+            cls, a, b, c = fstruct.unpack_from(order + "4I", code, at + 4)
             run.push(_identifier(cls, a, b, c, build, ctx, power, depth, strict, run, at), at)
         elif op == 6:
-            run.push(struct.unpack_from(order + "f", code, at + 4)[0], at)
+            run.push(fstruct.unpack_from(order + "f", code, at + 4)[0], at)
         elif op == 16:
             run.push(-run.pop(at), at)
         elif op == 17:

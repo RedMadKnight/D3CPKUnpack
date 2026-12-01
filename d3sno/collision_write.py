@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from typing import Iterable, Sequence
 
 from .binary import FormatError, build_order
@@ -482,9 +483,9 @@ def _encode_triangles(table: Sequence[Triangle], form: str, order: str) -> bytes
     for t in table:
         if form == "ps3":
             n = tuple(0xFFFF if v == -1 else v for v in t.neighbours)
-            out += struct.pack(order + "6HHH", *t.vertices, *n, t.material, t.flags)
+            out += fstruct.pack(order + "6HHH", *t.vertices, *n, t.material, t.flags)
         else:
-            out += struct.pack(order + "6iHH", *t.vertices, *t.neighbours, t.material, t.flags)
+            out += fstruct.pack(order + "6iHH", *t.vertices, *t.neighbours, t.material, t.flags)
     return bytes(out)
 
 
@@ -492,9 +493,9 @@ def _encode_nodes(nodes: Sequence[TreeNode], form: str, order: str) -> bytes:
     out = bytearray()
     for n in nodes:
         if form == "ps3":
-            out += struct.pack(order + "IHH", n.data, n.a, n.b)
+            out += fstruct.pack(order + "IHH", n.data, n.a, n.b)
         else:
-            out += struct.pack(order + "6hI", *n.lower, *n.upper, n.data)
+            out += fstruct.pack(order + "6hI", *n.lower, *n.upper, n.data)
     return bytes(out)
 
 
@@ -539,11 +540,11 @@ def write_collision(collision: CollisionFile, derive=False) -> bytes:
     order = build_order(build)
     tree = _template(collision, build)
     h = collision.header
-    tree.header = struct.pack(order + "4I", h.signature, h.version, h.revision, h.source_hash)
+    tree.header = fstruct.pack(order + "4I", h.signature, h.version, h.revision, h.source_hash)
     top = tree.top
-    struct.pack_into(order + "3I", top.raw, 0, h.handle, h.runtime_1, h.runtime_2)
-    struct.pack_into(order + "I", top.raw, 0x0C, collision.flags)
-    struct.pack_into(order + "i", top.raw, 0x10, len(collision.meshes))
+    fstruct.pack_into(order + "3I", top.raw, 0, h.handle, h.runtime_1, h.runtime_2)
+    fstruct.pack_into(order + "I", top.raw, 0x0C, collision.flags)
+    fstruct.pack_into(order + "i", top.raw, 0x10, len(collision.meshes))
     (mesh_slot,) = [s for s in L.pair_slots(build, "phm", top.name) if s.offset == 0x14]
     old_value = top.pairs.get(0x14)
     old_records = list(old_value.block.elements) if old_value is not None and old_value.block is not None else []
@@ -560,18 +561,18 @@ def write_collision(collision: CollisionFile, derive=False) -> bytes:
         record = old_records[i] if i < len(old_records) else L.new_record(build, "phm", mesh_name)
         raw = record.raw
         rows = _stored_rows(mesh)
-        struct.pack_into(order + "3f", raw, f["centre"], *mesh.centre)
-        struct.pack_into(order + "3f", raw, f["half"], *mesh.half_extent)
-        struct.pack_into(order + "3f", raw, f["scale"], *mesh.box_scale)
-        struct.pack_into(order + "i", raw, f["nodes"], len(mesh.nodes))
-        struct.pack_into(order + "i", raw, f["vertices"], len(rows))
-        struct.pack_into(order + "i", raw, f["triangles"], mesh.triangle_count)
+        fstruct.pack_into(order + "3f", raw, f["centre"], *mesh.centre)
+        fstruct.pack_into(order + "3f", raw, f["half"], *mesh.half_extent)
+        fstruct.pack_into(order + "3f", raw, f["scale"], *mesh.box_scale)
+        fstruct.pack_into(order + "i", raw, f["nodes"], len(mesh.nodes))
+        fstruct.pack_into(order + "i", raw, f["vertices"], len(rows))
+        fstruct.pack_into(order + "i", raw, f["triangles"], mesh.triangle_count)
         if form == "ps3":
-            struct.pack_into(order + "i", raw, f["entries"], len(mesh.table))
-        struct.pack_into(order + "i", raw, f["height"], mesh.tree_height)
-        struct.pack_into(order + "I", raw, f["flags"], mesh.flags)
-        struct.pack_into(order + "I", raw, f["material"], mesh.material)
-        _set_array(record, slots[f["vertex_pair"]], b"".join(struct.pack(order + "4f", *r) for r in rows), build)
+            fstruct.pack_into(order + "i", raw, f["entries"], len(mesh.table))
+        fstruct.pack_into(order + "i", raw, f["height"], mesh.tree_height)
+        fstruct.pack_into(order + "I", raw, f["flags"], mesh.flags)
+        fstruct.pack_into(order + "I", raw, f["material"], mesh.material)
+        _set_array(record, slots[f["vertex_pair"]], b"".join(fstruct.pack(order + "4f", *r) for r in rows), build)
         _set_array(record, slots[f["triangle_pair"]], _encode_triangles(mesh.table, form, order), build)
         _set_array(record, slots[f["node_pair"]], _encode_nodes(mesh.nodes, form, order), build)
         records.append(record)

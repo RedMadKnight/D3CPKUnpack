@@ -6,6 +6,7 @@ import base64
 import json
 import math
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from .binary import ByBuild, ByteView, FormatError, Pair, build_order
@@ -227,7 +228,7 @@ def _uv1(u: int, v: int) -> tuple[float, float]:
 def _read_indices(raw: bytes, order: str, count: int, vertices: int, pos: int) -> list[int]:
     if count % 3:
         raise FormatError(f"index count {count} is not divisible by 3", pos)
-    indices = list(struct.unpack_from(f"{order}{count}H", raw, 0))
+    indices = list(fstruct.unpack_from(f"{order}{count}H", raw, 0))
     if indices and max(indices) >= vertices:
         raise FormatError(f"index {max(indices)} past {vertices} vertices", pos)
     return indices
@@ -452,7 +453,7 @@ def _read_ps3_draw(
         draw.palette = _read_palette(r, bone_count, base)
     for i in range(vertex_count):
         at = i * a_stride
-        raw_pos = struct.unpack_from(">3h", a_raw, at)
+        raw_pos = fstruct.unpack_from(">3h", a_raw, at)
         draw.positions.append(_position(raw_pos, sub.scale, sub.bias))
         c_at = i * c_stride
         if skinned:
@@ -472,7 +473,7 @@ def _read_ps3_draw(
             draw.colours_1.append(c_raw[c_at + 4:c_at + 8])
             draw.colours_2.append(c_raw[c_at + 8:c_at + 12])
             uv_at = c_at + 12
-        u1, v1, u2, v2 = struct.unpack_from("<4H", c_raw, uv_at)
+        u1, v1, u2, v2 = fstruct.unpack_from("<4H", c_raw, uv_at)
         draw.uv1.append(_uv1(u1, v1))
         draw.uv2_raw.append((u2, v2))
     return draw, warning
@@ -568,13 +569,13 @@ def _switch_vertices(
     flip = order == ">"
     for i in range(count):
         at = i * stride
-        raw_pos = struct.unpack_from(f"{order}3h", raw, at)
+        raw_pos = fstruct.unpack_from(f"{order}3h", raw, at)
         draw.positions.append(_position(raw_pos, sub.scale, sub.bias))
         draw.normals.append(_normal(*raw[at + 8:at + 11]))
         colour_1, colour_2 = raw[at + 12:at + 16], raw[at + 16:at + 20]
         draw.colours_1.append(colour_1[::-1] if flip else colour_1)
         draw.colours_2.append(colour_2[::-1] if flip else colour_2)
-        u1, v1, u2, v2 = struct.unpack_from("<4H", raw, at + 20)
+        u1, v1, u2, v2 = fstruct.unpack_from("<4H", raw, at + 20)
         draw.uv1.append(_uv1(u1, v1))
         draw.uv2_raw.append((u2, v2))
     return draw
@@ -588,7 +589,7 @@ def _read_switch_skin(
     palette_raw = _section(
         view, palette_count, r.pair(0x04), 4, base + 0x04, "palette",
     )
-    palette = list(struct.unpack_from(f"{view.order}{palette_count}i", palette_raw, 0))
+    palette = list(fstruct.unpack_from(f"{view.order}{palette_count}i", palette_raw, 0))
     vertex_count = r.i32(0x18)
     vertices = _section(view, vertex_count, r.pair(0x28), 36, base + 0x28, "skinned vertices")
     index_count = r.i32(0x30)
@@ -705,13 +706,13 @@ def _read_switch_sub_objects(
 def _fat_vertices(raw: bytes, order: str) -> Draw:
     draw = Draw(False, [], [], [], [], [], [], [], kind="fat")
     for at in range(0, len(raw), FAT_VERTEX):
-        position = struct.unpack_from(order + "3f", raw, at)
+        position = fstruct.unpack_from(order + "3f", raw, at)
         check_float32(position, "fat position")
         draw.positions.append(position)
         draw.normals.append(_normal(*raw[at + 12:at + 15]))
         draw.colours_1.append(raw[at + 16:at + 20])
         draw.colours_2.append(raw[at + 20:at + 24])
-        u1, v1, u2, v2 = struct.unpack_from("<4H", raw, at + 24)
+        u1, v1, u2, v2 = fstruct.unpack_from("<4H", raw, at + 24)
         draw.uv1.append(_uv1(u1, v1))
         draw.uv2_raw.append((u2, v2))
     return draw
@@ -976,24 +977,24 @@ def _gltf_primitive(
     buf: _GltfBuffer, draw: Draw, flip_v: bool, lightmap_v_scale: float | None,
 ) -> dict:
     count = len(draw.positions)
-    positions = struct.pack(f"<{count * 3}f", *_flat(draw.positions))
-    stored = struct.unpack(f"<{count * 3}f", positions)
+    positions = fstruct.pack(f"<{count * 3}f", *_flat(draw.positions))
+    stored = fstruct.unpack(f"<{count * 3}f", positions)
     low = [min(stored[axis::3]) for axis in range(3)]
     high = [max(stored[axis::3]) for axis in range(3)]
     uv = [(u, 1 - v if flip_v else v) for u, v in draw.uv1]
     attributes = {
         "POSITION": buf.add(positions, _FLOAT, "VEC3", count, _ARRAY, low, high),
         "NORMAL": buf.add(
-            struct.pack(f"<{count * 3}f", *_flat(map(_unit, draw.normals))),
+            fstruct.pack(f"<{count * 3}f", *_flat(map(_unit, draw.normals))),
             _FLOAT, "VEC3", count, _ARRAY,
         ),
         "TEXCOORD_0": buf.add(
-            struct.pack(f"<{count * 2}f", *_flat(uv)), _FLOAT, "VEC2", count, _ARRAY,
+            fstruct.pack(f"<{count * 2}f", *_flat(uv)), _FLOAT, "VEC2", count, _ARRAY,
         ),
     }
     if lightmap_v_scale is not None:
         attributes["TEXCOORD_1"] = buf.add(
-            struct.pack(f"<{count * 2}f", *_flat(draw.uv2(lightmap_v_scale))),
+            fstruct.pack(f"<{count * 2}f", *_flat(draw.uv2(lightmap_v_scale))),
             _FLOAT, "VEC2", count, _ARRAY,
         )
     # W16-5: the stored colours and UV2 as application-specific attributes.
@@ -1001,12 +1002,12 @@ def _gltf_primitive(
         if colours:
             attributes[name] = buf.add(b"".join(bytes(c) for c in colours), _UBYTE, "VEC4", count, _ARRAY)
     attributes["_D3_UV2"] = buf.add(
-        struct.pack(f"<{count * 2}H", *_flat(draw.uv2_raw)), _USHORT, "VEC2", count, _ARRAY,
+        fstruct.pack(f"<{count * 2}H", *_flat(draw.uv2_raw)), _USHORT, "VEC2", count, _ARRAY,
     )
     primitive: dict = {"attributes": attributes, "mode": 4}
     if draw.indices:
         primitive["indices"] = buf.add(
-            struct.pack(f"<{len(draw.indices)}H", *draw.indices),
+            fstruct.pack(f"<{len(draw.indices)}H", *draw.indices),
             _USHORT, "SCALAR", len(draw.indices), _ELEMENTS,
         )
     if draw.joints is None:
@@ -1016,10 +1017,10 @@ def _gltf_primitive(
         total = sum(row)
         weights.extend([w / total for w in row] if total else [1.0, 0.0, 0.0, 0.0])
     attributes["JOINTS_0"] = buf.add(
-        struct.pack(f"<{count * 4}H", *_flat(draw.joints)), _USHORT, "VEC4", count, _ARRAY,
+        fstruct.pack(f"<{count * 4}H", *_flat(draw.joints)), _USHORT, "VEC4", count, _ARRAY,
     )
     attributes["WEIGHTS_0"] = buf.add(
-        struct.pack(f"<{count * 4}f", *weights), _FLOAT, "VEC4", count, _ARRAY,
+        fstruct.pack(f"<{count * 4}f", *weights), _FLOAT, "VEC4", count, _ARRAY,
     )
     return primitive
 
@@ -1245,7 +1246,7 @@ def to_gltf(
         for bone in app.bones:
             matrix = bone.skin_inverse.matrix()
             check_float32(matrix, f"bone {bone.index} inverse bind matrix")
-            matrices += struct.pack("<16f", *matrix)
+            matrices += fstruct.pack("<16f", *matrix)
         skin: dict = {
             "joints": list(range(len(app.bones))),
             "inverseBindMatrices": buf.add(bytes(matrices), _FLOAT, "MAT4", len(app.bones)),

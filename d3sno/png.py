@@ -16,6 +16,7 @@ Every failure raises ``FormatError`` with the byte offset of the problem.
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 import zlib
 
 from .binary import FormatError
@@ -43,7 +44,7 @@ def _chunks(data: bytes):
     while pos < len(data):
         if pos + 8 > len(data):
             raise FormatError("truncated chunk header", pos)
-        length, kind = struct.unpack_from(">I4s", data, pos)
+        length, kind = fstruct.unpack_from(">I4s", data, pos)
         if length > _MAX_LENGTH:
             raise FormatError(f"chunk length {length} above 2^31 - 1", pos)
         if not all(65 <= c <= 90 or 97 <= c <= 122 for c in kind):
@@ -52,7 +53,7 @@ def _chunks(data: bytes):
         if end > len(data):
             raise FormatError(f"chunk {kind.decode('latin-1')} runs past the end of the file", pos)
         body = data[pos + 8:pos + 8 + length]
-        (crc,) = struct.unpack_from(">I", data, pos + 8 + length)
+        (crc,) = fstruct.unpack_from(">I", data, pos + 8 + length)
         if zlib.crc32(kind + body) & 0xFFFFFFFF != crc:
             raise FormatError(f"chunk {kind.decode('latin-1')} has a bad CRC", pos + 8 + length)
         yield pos, kind, body
@@ -64,7 +65,7 @@ class _Header:
         if len(body) != 13:
             raise FormatError(f"IHDR of {len(body)} bytes, 13 needed", at)
         (self.width, self.height, self.depth, self.colour, compression, filtering,
-         self.interlace) = struct.unpack(">IIBBBBB", body)
+         self.interlace) = fstruct.unpack(">IIBBBBB", body)
         if not 1 <= self.width <= _MAX_LENGTH or not 1 <= self.height <= _MAX_LENGTH:
             raise FormatError(f"image size {self.width}x{self.height}", at + 8)
         if self.colour not in COLOUR_TYPES:
@@ -144,7 +145,7 @@ def _samples(row: bytes, count: int, depth: int) -> list[int]:
     if depth == 8:
         return list(row[:count])
     if depth == 16:
-        return list(struct.unpack(f">{count}H", row[:count * 2]))
+        return list(fstruct.unpack(f">{count}H", row[:count * 2]))
     per = 8 // depth
     mask = (1 << depth) - 1
     out = []
@@ -279,11 +280,11 @@ def read_png(data: bytes) -> Image:
         elif head.colour == 0:
             if len(trns) != 2:
                 raise FormatError(f"grey tRNS of {len(trns)} bytes", trns_at)
-            key = struct.unpack(">H", trns)
+            key = fstruct.unpack(">H", trns)
         else:
             if len(trns) != 6:
                 raise FormatError(f"RGB tRNS of {len(trns)} bytes", trns_at)
-            key = struct.unpack(">3H", trns)
+            key = fstruct.unpack(">3H", trns)
 
     inflater = zlib.decompressobj()
     try:

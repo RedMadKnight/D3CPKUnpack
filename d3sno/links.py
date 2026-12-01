@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from collections import deque
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -144,7 +145,7 @@ class _Reader:
                 continue
             if self.ext == "app" and named.name in APP_DECODED:  # ``59`` AH1
                 continue
-            value = struct.unpack_from(self.order + "i", record.raw, named.offset)[0]
+            value = fstruct.unpack_from(self.order + "i", record.raw, named.offset)[0]
             if link_type == "GBID" and _is_filler(view, named, value, self.build):
                 continue
             self.add(path + (named.name,), "field", _target(link_type, named.leaf.group, value))
@@ -179,7 +180,7 @@ class _Reader:
             if link_type is None:
                 return
             for i in range(len(data) // 4):
-                item = struct.unpack_from(self.order + "i", data, 4 * i)[0]
+                item = fstruct.unpack_from(self.order + "i", data, 4 * i)[0]
                 if link_type == "GBID" and item == FILLERS.get(self.build):
                     continue
                 self.add(where + (i,), "array", _target(link_type, row.group, item))

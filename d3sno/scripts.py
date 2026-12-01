@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from .binary import ByBuild, ByteView, FormatError
@@ -95,7 +96,7 @@ def switch_event_id(event_id: int, build: str) -> int | None:
 
 
 def _float(word: int, order: str) -> float:
-    return struct.unpack(order + "f", struct.pack(order + "I", word))[0]
+    return fstruct.unpack(order + "f", fstruct.pack(order + "I", word))[0]
 
 
 def _filter_value(kind: int, value: int, second: int, order: str):

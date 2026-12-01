@@ -20,6 +20,7 @@ record from zero are in ``app_mesh`` (``write_app_mesh``, ``transplant``, ``rebu
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from . import sno_layout as L
@@ -145,12 +146,12 @@ def new_sub_record(build: str, template_raw: bytes, material_hash: int, sub_hash
     record = L.new_record(build, "app", SUB_RECORD_NAME[build])
     fields = sub_fields(build)
     raw = record.raw
-    stored_flags = struct.unpack_from(order + "I", template_raw, fields["flags"])[0]
-    struct.pack_into(order + "I", raw, fields["flags"], sub_object_flags(build, stored_flags))
+    stored_flags = fstruct.unpack_from(order + "I", template_raw, fields["flags"])[0]
+    fstruct.pack_into(order + "I", raw, fields["flags"], sub_object_flags(build, stored_flags))
     for name_ in copied_names(build):
         at = fields[name_]
         raw[at:at + 4] = template_raw[at:at + 4]
-    struct.pack_into(order + "II", raw, fields["material"], material_hash & 0xFFFFFFFF, sub_hash & 0xFFFFFFFF)
+    fstruct.pack_into(order + "II", raw, fields["material"], material_hash & 0xFFFFFFFF, sub_hash & 0xFFFFFFFF)
     if build == "ps3":
         at = fields["name"]
         raw[at:at + PS3_NAME_SIZE] = ps3_name_field(name)
@@ -195,7 +196,7 @@ def new_draw_record(fmt: int) -> L.Record:
 def ps3_descriptor(fmt: int, command_space: int, vertex_count: int, index_count: int) -> bytes:
     """W2-9 / G1-5: format, command space, the fixed bytes, the two counts (u16) and four 0xFF."""
     return bytes([fmt, command_space]) + PS3_DESCRIPTOR_FIXED[fmt] \
-        + struct.pack(">HH", vertex_count, index_count) + b"\xFF" * 4
+        + fstruct.pack(">HH", vertex_count, index_count) + b"\xFF" * 4
 
 
 # --- W17-6: ps3 shared blocks ----------------------------------------------------------------------
@@ -259,10 +260,10 @@ def skin_record_words(record: L.Record, order: str) -> bytearray:
     """W17-7: the skinning record from zero: palette count, vertex count and index count from its
     blocks, every other word 0."""
     raw = bytearray(len(record.raw))
-    struct.pack_into(order + "i", raw, SKIN_WORDS["bones"], pair_size(record, SKIN_WORDS["palette"]) // 4)
-    struct.pack_into(order + "i", raw, SKIN_WORDS["vertex_count"],
+    fstruct.pack_into(order + "i", raw, SKIN_WORDS["bones"], pair_size(record, SKIN_WORDS["palette"]) // 4)
+    fstruct.pack_into(order + "i", raw, SKIN_WORDS["vertex_count"],
                      pair_size(record, SKIN_WORDS["vertices"]) // PACKED_SKINNED)
-    struct.pack_into(order + "i", raw, SKIN_WORDS["index_count"], pair_size(record, SKIN_WORDS["indices"]) // 2)
+    fstruct.pack_into(order + "i", raw, SKIN_WORDS["index_count"], pair_size(record, SKIN_WORDS["indices"]) // 2)
     return raw
 
 
@@ -303,18 +304,18 @@ def material_entries(tree: L.SnoTree) -> list[L.Record]:
 
 
 def entry_hash(record: L.Record, order: str) -> int:
-    return struct.unpack_from(order + "I", record.raw, 0)[0]
+    return fstruct.unpack_from(order + "I", record.raw, 0)[0]
 
 
 def look_count(tree: L.SnoTree) -> int:
-    return struct.unpack_from(build_order(tree.build) + "i", tree.top.raw, MATERIAL_FIELDS[tree.build][0])[0]
+    return fstruct.unpack_from(build_order(tree.build) + "i", tree.top.raw, MATERIAL_FIELDS[tree.build][0])[0]
 
 
 def set_material_entries(tree: L.SnoTree, entries: list[L.Record]) -> None:
     """The material table pair and its count word (W17-8)."""
     _, count_at, pair_at, _ = MATERIAL_FIELDS[tree.build]
     tree.top.pairs[pair_at] = L.PairValue(L.Block(elements=list(entries)) if entries else None)
-    struct.pack_into(build_order(tree.build) + "i", tree.top.raw, count_at, len(entries))
+    fstruct.pack_into(build_order(tree.build) + "i", tree.top.raw, count_at, len(entries))
 
 
 def new_material_hash(app: AppearanceFile, name: str) -> int:
@@ -358,7 +359,7 @@ def copied_material_entry(source: L.Record, new_hash: int, order: str, looks: in
     number of per-look records than the file has looks, its first per-look record is repeated for
     every look (HYPOTHESIS for the game)."""
     entry = copy_record(source)
-    struct.pack_into(order + "I", entry.raw, 0, new_hash & 0xFFFFFFFF)
+    fstruct.pack_into(order + "I", entry.raw, 0, new_hash & 0xFFFFFFFF)
     value = source.pairs.get(PER_LOOK_PAIR)
     per_look = list(value.block.elements) if value is not None and value.block and value.block.elements else []
     if len(per_look) != looks:

@@ -23,6 +23,7 @@ import copy
 import csv
 import json
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -381,7 +382,7 @@ def _read(raw, named: _Named, order: str):
         return list(raw[named.offset:named.offset + 4])
     if named.code == "text":
         return bytes(raw[named.offset:named.offset + named.size])
-    return struct.unpack_from(order + named.code, raw, named.offset)[0]
+    return fstruct.unpack_from(order + named.code, raw, named.offset)[0]
 
 
 def _float(value):
@@ -569,9 +570,9 @@ def _pair_json(ctx: _Ctx, record: L.Record, pair: _Pair, path: tuple):
         code = VALUE_CODES[f.element]
         unit = struct.calcsize(code)
         if len(data) % unit == 0:
-            return [struct.unpack_from(ctx.order + code, data, k)[0] for k in range(0, len(data), unit)]
+            return [fstruct.unpack_from(ctx.order + code, data, k)[0] for k in range(0, len(data), unit)]
     if f.kind == "array" and f.element == "VECTOR3D" and len(data) % 12 == 0:
-        return [[_float(v) for v in struct.unpack_from(ctx.order + "3f", data, k)] for k in range(0, len(data), 12)]
+        return [[_float(v) for v in fstruct.unpack_from(ctx.order + "3f", data, k)] for k in range(0, len(data), 12)]
     return {"bytes": data.hex().upper()}
 
 
@@ -956,10 +957,10 @@ def _encode_curve(enc: _Enc, record: L.Record, curve: _Curve, old: dict, new, pa
                 value = record.pairs.get(curve.pair.slot.offset)
                 record.parsed[curve.pair.slot.offset] = value.pair_size() if value and value.block else 0
             else:
-                struct.pack_into(enc.order + "i", record.raw, count.offset, len(nodes_new))
+                fstruct.pack_into(enc.order + "i", record.raw, count.offset, len(nodes_new))
         return
     if count is not None and changed_length:
-        record.raw[count.offset:count.offset + 4] = struct.pack(enc.order + "i", len(nodes_new))  # W23-3, W23-8
+        record.raw[count.offset:count.offset + 4] = fstruct.pack(enc.order + "i", len(nodes_new))  # W23-3, W23-8
         if "stored_count" in old:
             enc.refusals.append(_refused(path + ("stored_count",), "derived_field",
                                          "the count of a curve whose nodes change follows its node list"))
@@ -1055,8 +1056,8 @@ def _sharer_counts(enc: _Enc, record: L.Record, table: str | None, seen: set) ->
         if count is None or value is None or value.block is None or id(value.block) not in enc.resized:
             continue
         before, after = enc.resized[id(value.block)]
-        if struct.unpack_from(enc.order + "i", record.raw, count.offset)[0] == before:
-            struct.pack_into(enc.order + "i", record.raw, count.offset, after)
+        if fstruct.unpack_from(enc.order + "i", record.raw, count.offset)[0] == before:
+            fstruct.pack_into(enc.order + "i", record.raw, count.offset, after)
     for pair in view.pairs:
         if pair.slot.field.is_record_array:
             for element in _elements(record, pair):
@@ -1447,7 +1448,7 @@ def create_result(document: dict, ext: str, build: str | None = None, *, pool: b
         filler.refuse(("header", "byte_order"), "conflicting_values", f"{build} files are not {byte_order}-endian")
     top = L.top_record(build, ext)
     table = _top_table_record(build, ext)
-    tree = L.SnoTree(build, ext, struct.pack(order + "4I", SNO_SIGNATURE, version, revision, source_hash),
+    tree = L.SnoTree(build, ext, fstruct.pack(order + "4I", SNO_SIGNATURE, version, revision, source_hash),
                      L.new_record(build, ext, top))
     record_json = filler.record(table, top, document.get("record", {}), ("record",))
     zero = _zero_json(build, ext, table, top)
@@ -1466,7 +1467,7 @@ def create_result(document: dict, ext: str, build: str | None = None, *, pool: b
     if not enc.refusals:
         _guard(enc, _encode_record, enc, tree.top, table, zero, record_json, ("record",))
     if handle is not None:
-        struct.pack_into(order + ("i" if handle < 0 else "I"), tree.top.raw, 0, handle)
+        fstruct.pack_into(order + ("i" if handle < 0 else "I"), tree.top.raw, 0, handle)
     across = []
     if not enc.refusals:
         across = _apply_shared(filler, tree, table, record_json, document.get(SHARED))

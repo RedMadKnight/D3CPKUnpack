@@ -29,6 +29,7 @@ import dataclasses
 import math
 import re
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 
 from . import app_parts as PP
 from . import octree as O
@@ -117,7 +118,7 @@ def _check_values(fmt: str, values, field: str) -> None:
 def _packed(order: str, fmt: str, field: str, *values) -> bytes:
     """``struct.pack`` after the range checks of every value."""
     _check_values(fmt, values, field)
-    return struct.pack(order + fmt, *values)
+    return fstruct.pack(order + fmt, *values)
 
 
 # --- Encoders (W2-3, W2-5, W2-8, W2-9) -----------------------------------------------------------
@@ -471,7 +472,7 @@ def _set_bytes(record: L.Record, offset: int, data: bytes) -> bool:
 def _pack(raw: bytearray, order: str, fmt: str, offset: int, *values, field: str = "") -> None:
     """``struct.pack_into`` after the range checks of every value (stage 12.1)."""
     _check_values(fmt, values, field or f"word +0x{offset:X}")
-    struct.pack_into(order + fmt, raw, offset, *values)
+    fstruct.pack_into(order + fmt, raw, offset, *values)
 
 
 @dataclasses.dataclass
@@ -1075,12 +1076,12 @@ def _switch_sub(ctx: _Context, record: L.Record, sub: SubObject, old: SubObject,
     elif fat_moved and not fixed:
         _write_box(raw, order, SWITCH_SUB["box"], sub.fat_draw.positions)
     structure = from_zero or added_rigid or bool(old_rigid) != bool(rigid) or regroup or skin_count != len(old_skins)
-    fat_count = struct.unpack_from(order + "I", raw, SWITCH_SUB["fat"])[0]
+    fat_count = fstruct.unpack_from(order + "I", raw, SWITCH_SUB["fat"])[0]
     if structure:  # W17-1, W17-3
         ctx.parts_changed = True
         if not rigid and not skin_count:
             _pack(raw, order, "6f", SWITCH_SUB["bias"], *(0.0,) * 6, field="sub-object bias and step")
-        stored = struct.unpack_from(order + "I", raw, 0)[0]
+        stored = fstruct.unpack_from(order + "I", raw, 0)[0]
         flags = PP.sub_object_flags(
             ctx.build, stored, fat=bool(fat_count), cloth=bool(PP.pair_size(record, PP.SWITCH_FIELDS["cloth"])),
             rigid=bool(rigid), skin_records=skin_count, keep_bit8=bool(stored >> PP.BIT_FAT & 1))
@@ -1328,7 +1329,7 @@ def _ps3_sub(ctx: _Context, record: L.Record, sub: SubObject, old: SubObject, po
                 stored_k = next(i for i, r in enumerate(records) if r is draw_record)
                 ctx.report.add("removed", "draw", f"{old.label}, draw {stored_k}")
             continue
-        stored_ranges = struct.unpack_from(">4H", draw_record.raw, PS3_RANGES)
+        stored_ranges = fstruct.unpack_from(">4H", draw_record.raw, PS3_RANGES)
         ranges, slots = stored_ranges, before.local_joints
         if draw.skinned and "W13-4" in rules:
             if ctx.keep_skin and not same and before.local_joints is not None and skin_edit_only(draw, before):
@@ -1384,12 +1385,12 @@ def _ps3_sub(ctx: _Context, record: L.Record, sub: SubObject, old: SubObject, po
         _write_box(raw, order, PS3_SUB["box"], _decoded(fixed, bias, scale), force=from_zero)
     elif fat_moved and not fixed:
         _write_box(raw, order, PS3_SUB["box"], fat.positions)
-    fat_count = struct.unpack_from(order + "i", raw, PS3_SUB["fat"])[0]
+    fat_count = fstruct.unpack_from(order + "i", raw, PS3_SUB["fat"])[0]
     if structure:  # W17-1, W17-3
         ctx.parts_changed = True
         if not kept_draws:
             _pack(raw, order, "6f", PS3_SUB["bias"], *(0.0,) * 6, field="sub-object bias and step")
-        stored = struct.unpack_from(order + "I", raw, 0)[0]
+        stored = fstruct.unpack_from(order + "I", raw, 0)[0]
         flags = PP.sub_object_flags("ps3", stored, fat=bool(fat_count), draws=len(kept),
                                     skinned_draws=sum(d.skinned for d in kept_draws))
         _pack(raw, order, "I", 0, flags, field="sub-object flags (W17-1)")
@@ -1416,7 +1417,7 @@ def _changed_draw_limits(record: L.Record, blocks: dict, nv: int, nidx: int, wor
         if fmt == FORMAT_RIGID:
             work = ps3_work_size(fmt, nv, nidx)
         else:
-            stored = struct.unpack_from(">I", record.raw, DRAW["work"])[0]
+            stored = fstruct.unpack_from(">I", record.raw, DRAW["work"])[0]
             work = _align(28 * _align(nv, 8) + _align(2 * nidx, 16) + 16 * ps3_command_space(fmt, nidx) + 336, 128)
             work = max(work, stored)
     if work > PS3_WORK_LIMIT:
@@ -1430,7 +1431,7 @@ def _ps3_draw_words(record: L.Record, blocks: dict, nv: int, nidx: int, label: s
     checked (W13-1)."""
     fmt = blocks["descriptor"][0]
     if work is None:
-        stored_work = struct.unpack_from(">I", record.raw, DRAW["work"])[0]
+        stored_work = fstruct.unpack_from(">I", record.raw, DRAW["work"])[0]
         try:
             work = ps3_work_size(fmt, nv, nidx, stored_work)
         except FormatError as exc:
@@ -1460,7 +1461,7 @@ def _structure(ctx: _Context, records: list[L.Record], box_at: int) -> None:
     if ctx.geo0_moved:
         boxes = []
         for record in records:
-            centre_half = struct.unpack_from(order + "6f", record.raw, box_at)
+            centre_half = fstruct.unpack_from(order + "6f", record.raw, box_at)
             if any(record.raw[box_at:box_at + 24]):
                 boxes.append(centre_half)
         if boxes:
@@ -1545,7 +1546,7 @@ def _match_subs(geo: int, subs, old_subs):
 
 
 def _stored_word(raw: bytes, order: str, at: int) -> int:
-    return struct.unpack_from(order + "I", raw, at)[0]
+    return fstruct.unpack_from(order + "I", raw, at)[0]
 
 
 def _effective_hash(ctx: _Context, sub: SubObject, k, geo: int, template_raws, label: str) -> tuple[int, bool]:
@@ -1640,11 +1641,11 @@ def _identity(ctx: _Context, record: L.Record, sub: SubObject, before: SubObject
     if rename:  # ps3: a renamed sub-object; switch / x360: a moved one (no name is stored, W17-2)
         if ctx.build == "ps3":
             raw[fields["name"]:fields["name"] + PP.PS3_NAME_SIZE] = PP.ps3_name_field(sub.name)
-        struct.pack_into(order + "I", raw, fields["hash"], PP.name_hash(sub.name))
+        fstruct.pack_into(order + "I", raw, fields["hash"], PP.name_hash(sub.name))
         changed = True
     elif ctx.build != "ps3" and sub.name is None and sub.origin is None and sub.sub_hash is not None \
             and sub.sub_hash != _stored_word(raw, order, fields["hash"]):
-        struct.pack_into(order + "I", raw, fields["hash"], sub.sub_hash & 0xFFFFFFFF)
+        fstruct.pack_into(order + "I", raw, fields["hash"], sub.sub_hash & 0xFFFFFFFF)
         changed = True
     if sub.material_hash is not None and sub.material_hash != _stored_word(raw, order, fields["material"]):
         _pack(raw, order, "I", fields["material"], sub.material_hash, field="material hash")
@@ -1919,20 +1920,20 @@ def _rebuilt_sub(build: str, order: str, record: L.Record, sub: SubObject, has_b
     if build == "ps3":
         at = fields["name"]
         raw[at:at + PP.PS3_NAME_SIZE] = PP.ps3_name_field(sub.name) if sub.name else bytes(PP.PS3_NAME_SIZE)
-        struct.pack_into(order + "I", raw, fields["hash"], PP.name_hash(sub.name or ""))
-        struct.pack_into(order + "i", raw, fields["index"], fat_indices if fat_count else 0)
-        struct.pack_into(order + "i", raw, fields["draw_count"], len(ps3_draws))
+        fstruct.pack_into(order + "I", raw, fields["hash"], PP.name_hash(sub.name or ""))
+        fstruct.pack_into(order + "i", raw, fields["index"], fat_indices if fat_count else 0)
+        fstruct.pack_into(order + "i", raw, fields["draw_count"], len(ps3_draws))
     else:
         raw[fields["hash"]:fields["hash"] + 4] = stored[fields["hash"]:fields["hash"] + 4]
         index_count = len(rigid[0].indices) if rigid else (fat_indices if fat_count else 0)
-        struct.pack_into(order + "i", raw, fields["index"], index_count)
-        struct.pack_into(order + "i", raw, fields["packed_count"], len(rigid[0].positions) if rigid else 0)
-    struct.pack_into(order + "I", raw, fields["fat"], fat_count)
-    struct.pack_into(order + "i", raw, fields["shape_count"], PP.shape_count(build, record))
+        fstruct.pack_into(order + "i", raw, fields["index"], index_count)
+        fstruct.pack_into(order + "i", raw, fields["packed_count"], len(rigid[0].positions) if rigid else 0)
+    fstruct.pack_into(order + "I", raw, fields["fat"], fat_count)
+    fstruct.pack_into(order + "i", raw, fields["shape_count"], PP.shape_count(build, record))
     if fixed:
         raw[fields["bias"]:fields["bias"] + 12] = stored[fields["bias"]:fields["bias"] + 12]
         _, scale = _fixed_point(sub, fixed, False, has_bones, {"W13-2"})
-        struct.pack_into(order + "3f", raw, fields["scale"], *scale)
+        fstruct.pack_into(order + "3f", raw, fields["scale"], *scale)
     stored_flags = _stored_word(stored, order, 0)
     skin_value = record.pairs.get(SWITCH_SUB["skins"]) if build != "ps3" else None
     skin_records = len(skin_value.block.elements) if skin_value is not None and skin_value.block else 0
@@ -1940,7 +1941,7 @@ def _rebuilt_sub(build: str, order: str, record: L.Record, sub: SubObject, has_b
         build, stored_flags, fat=bool(fat_count), cloth=bool(PP.pair_size(record, fields["cloth"])),
         draws=len(ps3_draws), skinned_draws=sum(d.skinned for d in ps3_draws), rigid=bool(rigid),
         skin_records=skin_records, keep_bit8=bool(stored_flags >> PP.BIT_FAT & 1))
-    struct.pack_into(order + "I", raw, 0, flags)
+    fstruct.pack_into(order + "I", raw, 0, flags)
     return raw
 
 
@@ -1968,7 +1969,7 @@ def _rebuilt_draw(record: L.Record, draw: Draw, bone_count: int, label: str) -> 
     words = _ps3_draw_words(zero, blocks, nv, ni, label, work)
     for name, fmt_words, values in words:
         _pack(zero.raw, ">", fmt_words, DRAW[name], *values, field=name)
-    struct.pack_into(">4H", zero.raw, PS3_RANGES, *ranges)
+    fstruct.pack_into(">4H", zero.raw, PS3_RANGES, *ranges)
     record.raw[:] = zero.raw
     record.pairs[DRAW["descriptor"]] = L.PairValue(L.Block(blocks["descriptor"]))
     record.pairs[0x80] = L.PairValue(L.Block(PS3_FORMAT_BLOCKS[fmt][0]))

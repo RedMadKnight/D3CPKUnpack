@@ -14,6 +14,7 @@ No Lua compiler is included: byte identity with a reference compiler is untested
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 
 from .binary import FormatError, build_order
 from .luachunk import (
@@ -77,7 +78,7 @@ class _Writer:
         self.out = bytearray(LUA_SIGNATURE + b"\0" + bytes(_HEADERS[build]))
 
     def int(self, value: int) -> None:
-        self.out += struct.pack(self.order + "i", value)
+        self.out += fstruct.pack(self.order + "i", value)
 
     def byte(self, value: int, what: str) -> None:
         if not 0 <= value <= 0xFF:
@@ -86,10 +87,10 @@ class _Writer:
 
     def string(self, value: bytes | str | None) -> None:
         if value is None:
-            self.out += struct.pack(self.order + self.size_t, 0)
+            self.out += fstruct.pack(self.order + self.size_t, 0)
             return
         raw = value.encode("latin-1") if isinstance(value, str) else bytes(value)
-        self.out += struct.pack(self.order + self.size_t, len(raw) + 1) + raw + b"\0"
+        self.out += fstruct.pack(self.order + self.size_t, len(raw) + 1) + raw + b"\0"
 
     def function(self, f: LuaFunction, depth: int = 0) -> None:
         if depth > 200:
@@ -105,7 +106,7 @@ class _Writer:
         for word in f.code:
             if opcode_of(word) >= len(OPCODES):
                 raise FormatError(f"opcode {opcode_of(word)} outside Lua 5.1")
-            self.out += struct.pack(self.order + "I", word)
+            self.out += fstruct.pack(self.order + "I", word)
         self.int(len(f.constants))
         for value in f.constants:
             if value is None:
@@ -114,7 +115,7 @@ class _Writer:
                 self.out += bytes((1, int(value)))
             elif isinstance(value, (int, float)):
                 self.out.append(3)
-                self.out += struct.pack(self.order + "d", float(value))
+                self.out += fstruct.pack(self.order + "d", float(value))
             elif isinstance(value, (bytes, bytearray, str)):
                 self.out.append(4)
                 self.string(value)

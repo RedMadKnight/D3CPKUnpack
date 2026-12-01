@@ -20,6 +20,7 @@ V18-9: ``toc_keys`` does not copy a prepared set and uses ``CoreToc.key_set()`` 
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass
 from typing import AbstractSet, Iterable, Sequence
 
@@ -67,14 +68,14 @@ def encode_tag_map(records, order_or_build: str) -> bytes:
     records = list(records or ())
     if not records:
         return b""
-    out = bytearray(struct.pack(order + "I", len(records)))
+    out = bytearray(fstruct.pack(order + "I", len(records)))
     seen = set()
     for kind, tag, value in records:
         if tag in seen:
             raise FormatError(f"tag 0x{tag:X} repeats")
         seen.add(tag)
-        out += struct.pack(order + "II", kind, tag)
-        out += struct.pack(order + ("f" if kind == TAG_FLOAT else "i"), value)
+        out += fstruct.pack(order + "II", kind, tag)
+        out += fstruct.pack(order + ("f" if kind == TAG_FLOAT else "i"), value)
     return bytes(out)
 
 
@@ -124,10 +125,10 @@ def _colour_bytes(colour, build: str, order: str) -> bytes:
     if build == "ps3":
         if len(rgba) != 4 or any(not 0 <= v <= 255 for v in rgba):
             raise FormatError(f"ps3 colour {rgba!r} is not four bytes")
-        return bytes(rgba) + struct.pack(order + "f", 1.0 if scale is None else scale)
+        return bytes(rgba) + fstruct.pack(order + "f", 1.0 if scale is None else scale)
     if len(rgba) != 4:
         raise FormatError(f"colour {rgba!r} is not four floats")
-    return struct.pack(order + "4f", *rgba)
+    return fstruct.pack(order + "4f", *rgba)
 
 
 def _entry(build: str, element: str, slot: int, handle: int, animation: bytes,
@@ -139,8 +140,8 @@ def _entry(build: str, element: str, slot: int, handle: int, animation: bytes,
         raise FormatError(f"animation blob of {len(animation)} bytes (W15-A11: 0, 12, 20 or 144)")
     order = build_order(build)
     raw = bytearray(_ENTRY_SIZE[build])
-    struct.pack_into(order + "I", raw, 0, slot)
-    struct.pack_into(order + "i", raw, _HANDLE_AT[build], handle)
+    fstruct.pack_into(order + "I", raw, 0, slot)
+    fstruct.pack_into(order + "i", raw, _HANDLE_AT[build], handle)
     record = sno_layout.Record(element, raw)
     if animation:  # an empty blob has no block: its pair is {0, 0} and is never shared
         block = blobs.get(animation) if blobs is not None else None
@@ -221,19 +222,19 @@ def new_material(build: str, shader_map: int, colours: Sequence, power: float, s
         raise FormatError(f"{len(colours)} colours, a material has 4")
     top_name = sno_layout.top_record(build, "mat")
     top = sno_layout.new_record(build, "mat", top_name)
-    struct.pack_into(order + "i", top.raw, 0, handle)
-    struct.pack_into(order + "I", top.raw, FLAGS_AT, 0)
+    fstruct.pack_into(order + "i", top.raw, 0, handle)
+    fstruct.pack_into(order + "I", top.raw, FLAGS_AT, 0)
     at = BLOCK_AT
-    struct.pack_into(order + "i", top.raw, at, shader_map)
+    fstruct.pack_into(order + "i", top.raw, at, shader_map)
     width = 8 if build == "ps3" else 16
     for i, colour in enumerate(colours):
         top.raw[at + 4 + i * width:at + 4 + (i + 1) * width] = _colour_bytes(colour, build, order)
-    struct.pack_into(order + "fi", top.raw, at + _TAIL_AT[build], power, sort)
+    fstruct.pack_into(order + "fi", top.raw, at + _TAIL_AT[build], power, sort)
     tag_raw = encode_tag_map(tags, order)
     if tag_raw:
         _tag_records(tag_raw, order)  # must read back
         top.pairs[TAGS_AT] = sno_layout.PairValue(sno_layout.Block(tag_raw))
-    header =struct.pack(order + "4I", SNO_SIGNATURE, version or expected_version("mat", build) or 1,
+    header =fstruct.pack(order + "4I", SNO_SIGNATURE, version or expected_version("mat", build) or 1,
                          revision, source_hash)
     tree = sno_layout.SnoTree(build, "mat", header, top)
     slot = _list_slot(tree)
@@ -250,9 +251,9 @@ def set_texture(material_tree_: sno_layout.SnoTree, slot: int, handle: int) -> i
     order = build_order(material_tree_.build)
     at = _HANDLE_AT[material_tree_.build]
     for entry in _entries(material_tree_):
-        if struct.unpack_from(order + "I", entry.raw, 0)[0] == slot:
-            old = struct.unpack_from(order + "i", entry.raw, at)[0]
-            struct.pack_into(order + "i", entry.raw, at, handle)
+        if fstruct.unpack_from(order + "I", entry.raw, 0)[0] == slot:
+            old = fstruct.unpack_from(order + "i", entry.raw, at)[0]
+            fstruct.pack_into(order + "i", entry.raw, at, handle)
             return old
     raise FormatError(f"the material has no texture of slot type {slot}")
 
@@ -283,8 +284,8 @@ def material_textures(material_tree_: sno_layout.SnoTree) -> list[tuple[int, int
     for entry in _entries(tree):
         value = entry.pairs.get(_ANIM_AT[tree.build])
         blob = b"" if value is None or value.block is None else bytes(value.block.data or b"")
-        found.append((struct.unpack_from(order + "I", entry.raw, 0)[0],
-                      struct.unpack_from(order + "i", entry.raw, _HANDLE_AT[tree.build])[0], blob))
+        found.append((fstruct.unpack_from(order + "I", entry.raw, 0)[0],
+                      fstruct.unpack_from(order + "i", entry.raw, _HANDLE_AT[tree.build])[0], blob))
     return found
 
 

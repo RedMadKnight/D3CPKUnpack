@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from .binary import ByBuild, ByteView, FormatError, Pair
@@ -86,10 +87,10 @@ class CollisionFile:
 def _read_triangles(raw: bytes, build: str, order: str) -> list[Triangle]:
     result = []
     if build != "ps3":
-        for row in struct.iter_unpack(order + "6iHH", raw):
+        for row in fstruct.iter_unpack(order + "6iHH", raw):
             result.append(Triangle(row[:3], row[3:6], row[6], row[7]))
     else:
-        for row in struct.iter_unpack(order + "6HHH", raw):
+        for row in fstruct.iter_unpack(order + "6HHH", raw):
             neighbours = tuple(-1 if value == 0xFFFF else value for value in row[3:6])
             result.append(Triangle(row[:3], neighbours, row[6], row[7]))
     return result
@@ -99,11 +100,11 @@ def _read_nodes(raw: bytes, build: str, order: str) -> list[TreeNode]:
     if build != "ps3":
         return [
             TreeNode(row[6], row[:3], row[3:6], None, None)
-            for row in struct.iter_unpack(order + "6hI", raw)
+            for row in fstruct.iter_unpack(order + "6hI", raw)
         ]
     return [
         TreeNode(row[0], None, None, row[1], row[2])
-        for row in struct.iter_unpack(order + "IHH", raw)
+        for row in fstruct.iter_unpack(order + "IHH", raw)
     ]
 
 
@@ -154,7 +155,7 @@ def _read_mesh(view: ByteView, raw: bytes, build: str, base: int, warnings: list
         raise FormatError(f"{entries} table entries for {triangle_count} triangles", base)
     centre = r.f32s(f["centre"], 3)
     vertices = _sized(view, r, f["vertex_pair"], base, vertex_count * _VERTEX_SIZE, "vertices")
-    rows = list(struct.iter_unpack(view.order + "4f", vertices))
+    rows = list(fstruct.iter_unpack(view.order + "4f", vertices))
     positions = [(row[0] + centre[0], row[1] + centre[1], row[2] + centre[2]) for row in rows]
     table_raw = _sized(view, r, f["triangle_pair"], base, entries * _TRIANGLE_SIZE[build], "triangles")
     table = _read_triangles(table_raw, build, view.order)

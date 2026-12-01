@@ -185,6 +185,44 @@ class _Apply:
         # only for the scenes and marker sets the run's worlds refer to (``layout_refs``)
         self.layout_parts: dict[tuple, object] = {}
         self.layout_refs: set[tuple] = set()
+        self.select: list[str] | None = None  # ``64`` AS1: the NAMEs of ``--select``
+
+    def selected(self) -> set[tuple]:
+        """``64`` AS1: the (group, handle) of each NAME, resolved against the manifest's entries (a CoreTOC name,
+        a handle, ``EXT:NAME`` or ``sno:EXT:HANDLE``); a NAME of no file or of several files is refused."""
+        from .links import _parse_id
+        from .sno import group_by_extension, group_by_id
+
+        files: dict[tuple, str | None] = {}
+        for entry in self.manifest.get("entries", []):
+            if isinstance(entry, dict) and isinstance(entry.get("group"), str):
+                key = (entry["group"], entry.get("handle"))
+                if files.get(key) is None:
+                    files[key] = entry.get("name")
+        out: set[tuple] = set()
+        for text in self.select:
+            text = str(text).strip()
+            if text.lower().startswith(("sno:", "gbid:")):
+                node = _parse_id(text)
+                group = group_by_id(node[1]) if node is not None and node[0] == "sno" else None
+                found = [k for k in files if group is not None and k == (group.extension, node[2])]
+            else:
+                ext, sep, rest = text.partition(":")
+                if not sep or group_by_extension(ext.lower()) is None:
+                    ext, rest = None, text
+                else:
+                    ext = ext.lower()
+                number = int(rest) if rest.lstrip("-").isdigit() else None
+                found = sorted((k for k, name in files.items() if (ext is None or k[0] == ext) and (
+                    (number is not None and k[1] == number) or (name is not None and name.lower() == rest.lower()))),
+                    key=lambda k: (k[0], -1 if k[1] is None else k[1]))
+            if not found:
+                raise ApplyRefused(f"--select {text!r}: no file of the export has this name")
+            if len(found) > 1:
+                listed = ", ".join(f"{g}:{h}" for g, h in found[:12])
+                raise ApplyRefused(f"--select {text!r} names {len(found)} files: {listed}; give one of them")
+            out.add(found[0])
+        return out
 
     # --- W21-2 ---------------------------------------------------------------------------------
     def open(self) -> None:
@@ -224,6 +262,7 @@ class _Apply:
         return {e["path"]: e["output_hash"] for e in memory.entries}
 
     def classify(self) -> list[tuple[dict, Path]]:
+        wanted = self.selected() if self.select is not None else None  # ``64`` AS1
         hashes = self.expected_hashes()
         changed = []
         managed = set()
@@ -236,12 +275,16 @@ class _Apply:
                 self.row(entry, "refused", reason="bad_path", message="the path leaves the export folder")
                 continue
             managed.add(path)
+            if wanted is not None and (entry.get("group"), entry.get("handle")) not in wanted:
+                continue  # ``64`` AS1: left alone, not listed
             if not target.is_file():
                 self.counts["missing"] += 1
                 self.missing.append(path)
                 continue
             if _sha(target.read_bytes()) == hashes.get(path):
                 self.counts["unchanged"] += 1
+                if wanted is not None:  # ``64`` AS1: a named file that has not changed
+                    self.row(entry, "unchanged")
                 continue
             self.counts["changed"] += 1
             changed.append((entry, target))
@@ -665,7 +708,7 @@ class _Apply:
             "format_version": REPORT_FORMAT_VERSION, "index_files_written": [], "library_version": __version__,
             "missing": self.missing, "options": {
                 "copy_unchanged": bool(self.copy_unchanged), "mesh": dict(self.mesh), "only": list(self.only),
-                "segment": self.segment},
+                "segment": self.segment, "select": None if self.select is None else list(self.select)},
             "stopped": stopped, "unmanaged": self.unmanaged,
             **({"profile": self.profile_stats()} if self.profile else {}),
         }
@@ -757,7 +800,8 @@ def _read_manifest(root: Path) -> dict:
 
 
 def apply_export(game_dir, export_dir, out_dir, *, build=None, dry_run=False, copy_unchanged=False, only=None,
-                 mesh_options=None, force=False, jobs=None, segment=False, profile=False) -> ApplyResult:
+                 mesh_options=None, force=False, jobs=None, segment=False, profile=False,
+                 select=None) -> ApplyResult:
     """W21-8: apply the changes of ``export_dir`` (an edited export of ``game_dir``) and write the
     changed archives and ``apply_report.json`` into ``out_dir``. Refusals give exit code 2 and no
     report; a stop (an unexpected fault) exit code 1 with the report. ``48`` Z4: ``jobs`` worker
@@ -775,6 +819,10 @@ def apply_export(game_dir, export_dir, out_dir, *, build=None, dry_run=False, co
             raise ApplyRefused(f"--jobs {jobs!r}: give a number of at least 1")
         job = _Apply(game, root, out, manifest, build, dry_run, copy_unchanged, _only(only),
                      _mesh_options(mesh_options), jobs, segment, profile)
+        if select is not None:  # ``64`` AS1
+            job.select = [select] if isinstance(select, str) else [str(s) for s in select]
+            if not job.select:
+                raise ApplyRefused("--select names no file")
         job.open()
         changed = job.classify()
     except ApplyRefused as exc:

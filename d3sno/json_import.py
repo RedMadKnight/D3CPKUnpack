@@ -25,6 +25,7 @@ import copy
 import json
 import math
 import struct
+from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
 
 from . import collision, collision_write, effects, enums, export, material, navigation, records, world
@@ -731,17 +732,17 @@ def _json_round(document):
 def _pack(code: str, value, path, order: str) -> bytes:
     if code == "f" and isinstance(value, str):  # ``60``, ``62`` AJ1: a non-finite float as the export writes it
         try:
-            return struct.pack(order + "I", export.float_text_bits(value))
+            return fstruct.pack(order + "I", export.float_text_bits(value))
         except ValueError as error:
             raise Refused(path, "value_out_of_range", str(error)) from None
     if code in "fe":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise Refused(path, "value_out_of_range", f"{value!r} is not a number")
         try:
-            out = struct.pack(order + code, float(value))
+            out = fstruct.pack(order + code, float(value))
         except (OverflowError, struct.error):
             raise Refused(path, "value_out_of_range", f"{value!r} does not fit a float{'32' if code == 'f' else '16'}")
-        if not math.isfinite(struct.unpack(order + code, out)[0]) and math.isfinite(float(value)):
+        if not math.isfinite(fstruct.unpack(order + code, out)[0]) and math.isfinite(float(value)):
             raise Refused(path, "value_out_of_range", f"{value!r} does not fit a float{'32' if code == 'f' else '16'}")
         return out
     if isinstance(value, bool) or not isinstance(value, int):
@@ -750,7 +751,7 @@ def _pack(code: str, value, path, order: str) -> bytes:
         else:
             raise Refused(path, "value_out_of_range", f"{value!r} is not an integer")
     try:
-        return struct.pack(order + code, value)
+        return fstruct.pack(order + code, value)
     except struct.error:
         raise Refused(path, "value_out_of_range", f"{value} does not fit the stored {struct.calcsize(code) * 8}-bit "
                                                   f"{'signed' if code.islower() else 'unsigned'} field")
@@ -933,7 +934,7 @@ def _write_change(change: Change, patch, ctx: _Context) -> None:
     elif place.kind == "link":
         stored_group = None
         if place.group_at is not None:
-            stored_group = struct.unpack_from(order + "i", patch.data, place.group_at)[0]
+            stored_group = fstruct.unpack_from(order + "i", patch.data, place.group_at)[0]
         _, handle = _link_value(change, ctx, place, stored_group)
         patch.write(place.at, _pack(place.code if handle != -1 else "i", handle, path, order))
     elif place.kind == "rotation":
@@ -1450,9 +1451,9 @@ def _write_navigation(data: bytes, build: str, nav: bytes | None, ctx: _Context,
         edge_pair = view.pair(0x10 + navigation.SECTION_PAIRS[2])
         patch = TreePatch(data, "scn", build)
         for i, cell in enumerate(cells):
-            patch.write(cell_pair.file_offset + i * navigation.CELL_SIZE + 24, struct.pack(order + "H", cell.flags))
+            patch.write(cell_pair.file_offset + i * navigation.CELL_SIZE + 24, fstruct.pack(order + "H", cell.flags))
         for k, edge in enumerate(neighbours):
-            patch.write(edge_pair.file_offset + k * navigation.NEIGHBOUR_SIZE + 2, struct.pack(order + "H", edge.cell))
+            patch.write(edge_pair.file_offset + k * navigation.NEIGHBOUR_SIZE + 2, fstruct.pack(order + "H", edge.cell))
         return patch.bytes(), None
     written = children.write_nav(navi)
     return data, written if written is not None else b""
@@ -1479,9 +1480,9 @@ def _f32_step(x: float, up: bool) -> float:
     if x == 0:
         bits = 1 if up else 0x80000001
     else:
-        bits = struct.unpack("<I", struct.pack("<f", x))[0]
+        bits = fstruct.unpack("<I", fstruct.pack("<f", x))[0]
         bits += 1 if (x > 0) == up else -1
-    return struct.unpack("<f", struct.pack("<I", bits))[0]
+    return fstruct.unpack("<f", fstruct.pack("<I", bits))[0]
 
 
 def _nearest_row(value: float, centre: float) -> float:
@@ -1678,7 +1679,7 @@ def _given_rows(value, path) -> list:
                 or not all(isinstance(v, str) and len(v) == 8 and all(c in "0123456789abcdefABCDEF" for c in v)
                            for v in row)):
             raise Refused(path + (k,), "value_out_of_range", "a row is three 8-digit hexadecimal float32 words")
-        rows.append(tuple(struct.unpack(">f", bytes.fromhex(v))[0] for v in row))
+        rows.append(tuple(fstruct.unpack(">f", bytes.fromhex(v))[0] for v in row))
     return rows
 
 
