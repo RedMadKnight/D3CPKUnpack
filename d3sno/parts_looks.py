@@ -57,9 +57,11 @@ def app_json(app) -> dict:
                           "textures": [{"type": slot.type, "texture": _link(44, slot.handle)}
                                        for slot in block.textures]})
         materials.append({"hash": material.hash & 0xFFFFFFFF, "looks": looks})
+    from .hardpoints import hardpoints_json
+
     return {"header": _header(app.header), "build": app.build,
             "looks": [{"index": i, "hash": h & 0xFFFFFFFF} for i, h in enumerate(data.looks)],
-            "materials": materials}
+            "materials": materials, "hardpoints": hardpoints_json(app)}  # ``68`` AH1
 
 
 def actor_looks(record) -> list[dict]:

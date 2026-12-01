@@ -30,6 +30,9 @@ def actor(handle: int, app: int) -> bytes:
 
 
 def empty_arrays(value, path="") -> list[str]:
+    # ``68`` AH1 (Q1095): a mesh without hardpoints writes ``extras.d3sno_hardpoints`` as ``[]``, the one allowed
+    if path == ".extras.d3sno_hardpoints":
+        return []
     if isinstance(value, dict):
         return [p for k, v in value.items() for p in empty_arrays(v, f"{path}.{k}")]
     if isinstance(value, list):

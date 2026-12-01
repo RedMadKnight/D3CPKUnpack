@@ -3,5 +3,5 @@
 from .binary import FormatError, Pair
 
 __all__ = ["FormatError", "Pair"]
-__version__ = "0.29.0"
-STAGE = 29  # description files up to 67_export_parts_looks.md (with 17_x360.md)
+__version__ = "0.30.0"
+STAGE = 30  # description files up to 68_export_hardpoints.md (with 17_x360.md)

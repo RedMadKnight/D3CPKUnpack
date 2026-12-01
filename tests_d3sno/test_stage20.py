@@ -468,8 +468,12 @@ class Flags(unittest.TestCase):
         self.assertEqual(anim["rotation"], "active_xyzw")
         self.assertEqual(manifest["coordinates"]["rotation"], "active_xyzw")
         self.assertEqual(manifest["format_version"], 4)  # ``46`` W21-1
-        for path in sorted(out.rglob("*.glb")):  # no empty array anywhere (V27-1)
-            self.assertNotIn("[]", json.dumps(glb_json(path.read_bytes())), path.name)
+        for path in sorted(out.rglob("*.glb")):  # no empty array anywhere (V27-1) ...
+            document = glb_json(path.read_bytes())
+            # ... except ``68`` AH1: a mesh without hardpoints writes ``extras.d3sno_hardpoints`` as ``[]``
+            if document.get("extras", {}).get("d3sno_hardpoints") == []:
+                del document["extras"]["d3sno_hardpoints"]
+            self.assertNotIn("[]", json.dumps(document), path.name)
 
 
 if __name__ == "__main__":

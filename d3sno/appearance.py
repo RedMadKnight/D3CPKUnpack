@@ -1151,7 +1151,12 @@ def skeleton_nodes(app: AppearanceFile, skinned: bool) -> tuple[list[dict], list
 
     ``41`` V26-2: when a skin's joints have more than one root bone, one node without a transform
     (``d3sno_skin_root``, ``extras.d3sno_export.added``, not a joint) is added right after the
-    bones, above the root bones; it is the skin's ``skeleton``. One root: no node is added."""
+    bones, above the root bones; it is the skin's ``skeleton``. One root: no node is added.
+
+    ``68`` AH2: a bone whose name hash names a bone of ``data/f68_bone_names.txt`` gets
+    ``extras.d3sno_bone`` (``hardpoints.bone_extras``); the node name does not change."""
+    from .hardpoints import BONE_KEY, bone_extras
+
     nodes: list[dict] = []
     roots: list[int] = []
     for bone in app.bones:
@@ -1159,7 +1164,11 @@ def skeleton_nodes(app: AppearanceFile, skinned: bool) -> tuple[list[dict], list
             nodes[bone.parent].setdefault("children", []).append(bone.index)
         else:
             roots.append(bone.index)
-        nodes.append(_bone_node(bone))
+        node = _bone_node(bone)
+        named = bone_extras(bone)
+        if named is not None:
+            node["extras"] = {BONE_KEY: named}
+        nodes.append(node)
     if not skinned or len(roots) < 2:
         return nodes, roots, None
     added = len(nodes)

@@ -1,0 +1,12 @@
+pelvis
+spine2
+spine3
+head
+jaw1
+right_wrist
+left_wrist
+right_weapon
+left_weapon
+left_shield
+right_shoulderpad
+left_shoulderpad

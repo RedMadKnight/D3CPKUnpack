@@ -686,12 +686,13 @@ def switch_vertex(position, extra=b"", order="<") -> bytes:
 
 
 def build_app_switch(version=306, bones=(), sub_objects=None, pool_spare=2, indices=(0, 1, 2),
-                     order="<", second=None):
+                     order="<", second=None, hardpoints=()):
     """``sub_objects`` (and ``second``, geo set 1 at 0x88) are lists of dicts: rigid,
     index_count, skin, influences, flags, cloth, cloth_vertices, fat, zero_bounds, half.
     ``cloth`` True builds a consistent cloth record (G1-4) over the fat vertices (default
     ``TRIANGLE_FAT`` when there are no packed vertices) or the packed rigid vertices; bytes are
-    used as they are; a dict holds the arrays (``cloth_arrays`` form). ``order`` ">" with an x360 version builds the x360 form (X6)."""
+    used as they are; a dict holds the arrays (``cloth_arrays`` form). ``hardpoints`` (``68``): (hash, flag,
+    bone, rotation, position) rows. ``order`` ">" with an x360 version builds the x360 form (X6)."""
     img = Image(0x400, order)
     img.raw(0, sno_head(version, order))
     if sub_objects is None:
@@ -773,7 +774,9 @@ def build_app_switch(version=306, bones=(), sub_objects=None, pool_spare=2, indi
     if second:
         img.put(0x88, "i", len(second))
         img.pair(0x8C, bytes(second_records))
-    img.put(0xC8, "i", 0)
+    img.put(0xC8, "i", len(hardpoints))
+    if hardpoints:
+        img.pair(0xCC, b"".join(struct.pack(order + "IIi4f3f", h, f, b, *r, *p) for h, f, b, r, p in hardpoints))
     return img.done()
 
 

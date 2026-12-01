@@ -34,7 +34,7 @@ from . import (
 )
 from .binary import FormatError
 from .mesh_import import gltf_to_glb
-from . import parts_looks
+from . import hardpoints, parts_looks
 from .power import TagMap, TagRecord
 from .sno import group_by_extension, group_by_id, parse_header
 from .transform import quat_normalise
@@ -1456,7 +1456,10 @@ def _mesh_glb(app, handle: int, lightmap=None, uv2_rows=None, stage_modes=None) 
     document = appearance.to_gltf(app, texture_resolver=_texture_uri, lightmap_resolver=lightmap or _no_lightmap,
                                   uv2_rows=uv2_rows or _no_rows, stage_modes=stage_modes)
     _export_extras(document, handle, app, {})
-    return gltf_to_glb(prune_empty(document))
+    document = prune_empty(document)
+    # ``68`` AH1: every hardpoint in stored order, ``[]`` for none (set after ``prune_empty``, which would drop it)
+    document["extras"][hardpoints.EXTRAS_KEY] = hardpoints.hardpoints_json(app)
+    return gltf_to_glb(document)
 
 
 def _animation_glb(app, ani, handle: int, app_handle: int, travel: bool = False) -> bytes:
