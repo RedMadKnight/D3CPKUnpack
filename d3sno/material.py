@@ -119,6 +119,8 @@ def parse_material(data: bytes, build: str | None = None) -> MaterialFile:
 class AppMaterial:
     hash: int
     per_look: list[tuple[MaterialBlock, int]]  # block and material handle, per look
+    # ``67``: each per-look record's ``dwFlags`` (+0); bit 0: the material is drawn in that look (SUPPORTED)
+    flags: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -152,14 +154,15 @@ def read_app_materials(view: ByteView, build: str) -> AppMaterials:
         if list_pair.size % look_size:
             raise FormatError(f"per-look list of {list_pair.size} bytes", at + 8)
         view.pair_data(list_pair, at + 8, "per-look list")
-        per_look = []
+        per_look, flags = [], []
         for k in range(list_pair.size // look_size):
             base = list_pair.file_offset + k * look_size
+            flags.append(view.u32(base))
             per_look.append((
                 read_material_block(view, base + _LOOK_BLOCK_AT, build),
                 view.i32(base + _LOOK_HANDLE_AT[build]),
             ))
-        result.materials.append(AppMaterial(view.u32(at), per_look))
+        result.materials.append(AppMaterial(view.u32(at), per_look, flags))
     return result
 
 

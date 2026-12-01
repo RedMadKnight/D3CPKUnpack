@@ -397,6 +397,9 @@ def _actor_places(data: bytes, build: str) -> dict:
                  "bound_sphere_radius", "bound_box_min", "bound_box_extent"):
         _alias(out, ("bounds", name), ("fields", name))
     _alias(out, ("actor_type",), ("fields", "actor_kind"))
+    for k in range(8):  # ``67`` AP3: ``looks`` shows ``arActorLooks`` a second time
+        _alias(out, ("looks", k, "hash"), ("fields", f"look_hash_{k + 1}"))
+        _alias(out, ("looks", k, "weight"), ("fields", f"look_weight_{k + 1}"))
     return out
 
 

@@ -539,12 +539,13 @@ def build_app_ps3(version=295, skinned=False, bones=(), index_count=3, bad_descr
                   indices=(0, 1, 2), bounds_half=(1000.0, 1000.0, 1000.0), fmt=None,
                   weights=(200, 55, 0, 0), extra_draw_format=None,
                   ranges=((48, 96), (48, 48)), second=None, fat=None, cloth=False,
-                  zero_bounds=False, draw_fix=None, cloth_draw=False):
+                  zero_bounds=False, draw_fix=None, cloth_draw=False, influences=None, arrays=None):
     """``second`` adds geo set 1: a list of dicts with ``zero_bounds``, ``vertices`` (one draw)
     and ``fat`` (fat positions with a cloth record). ``fat`` adds fat vertices (pool, G1-2) to the
     sub-object of geo set 0; ``cloth`` gives it a cloth record. ``draw_fix`` changes the draw
     record words after the G1-5 values are written: {offset: (fmt, value)}. ``cloth_draw`` keeps
-    the PS3 draw on a cloth sub-object with fat vertices (V9-G1-3)."""
+    the PS3 draw on a cloth sub-object with fat vertices (V9-G1-3). ``66``: ``influences`` (bytes) is the
+    main sub-object's compact influence list (+0x10C), ``arrays`` its cloth arrays as given."""
     order = ">"
     img = Image(0x300, order)
     img.raw(0, sno_head(version, order))
@@ -615,7 +616,8 @@ def build_app_ps3(version=295, skinned=False, bones=(), index_count=3, bad_descr
 
     fat_pool, index_pool = bytearray(), bytearray()
 
-    def sub_record(draw_formats, half, zero, fat_positions, with_cloth, name=b"Body\0"):
+    def sub_record(draw_formats, half, zero, fat_positions, with_cloth, name=b"Body\0", given=None,
+                   compact=None):
         sub = bytearray(308)
         s = Image(0, order)
         s.b = sub
@@ -639,11 +641,13 @@ def build_app_ps3(version=295, skinned=False, bones=(), index_count=3, bad_descr
             index_pool.extend(struct.pack(f">{len(flat)}H", *flat))
             s.put(0x00, "I", 1 << 8)
             if with_cloth:
-                s.put(0x30, "II", *img.append(cloth_record(img, "ps3", cloth_arrays(fat_positions, tris))))
+                s.put(0x30, "II", *img.append(cloth_record(img, "ps3", given or cloth_arrays(fat_positions, tris))))
+        if compact:
+            s.put(0x10C, "II", *img.append(compact))
         return bytes(sub)
 
     main = sub_record(formats if fat is None or cloth is False or cloth_draw else [], bounds_half, zero_bounds,
-                      fat, cloth)
+                      fat, cloth, given=arrays, compact=influences)
     extra = [sub_record([] if spec.get("fat") else [fmt if fmt is not None else (0x83 if skinned else 0x81)],
                         spec.get("half", bounds_half), spec.get("zero_bounds", False), spec.get("fat"),
                         bool(spec.get("fat")), b"Low\0")
@@ -687,7 +691,7 @@ def build_app_switch(version=306, bones=(), sub_objects=None, pool_spare=2, indi
     index_count, skin, influences, flags, cloth, cloth_vertices, fat, zero_bounds, half.
     ``cloth`` True builds a consistent cloth record (G1-4) over the fat vertices (default
     ``TRIANGLE_FAT`` when there are no packed vertices) or the packed rigid vertices; bytes are
-    used as they are. ``order`` ">" with an x360 version builds the x360 form (X6)."""
+    used as they are; a dict holds the arrays (``cloth_arrays`` form). ``order`` ">" with an x360 version builds the x360 form (X6)."""
     img = Image(0x400, order)
     img.raw(0, sno_head(version, order))
     if sub_objects is None:
@@ -718,6 +722,8 @@ def build_app_switch(version=306, bones=(), sub_objects=None, pool_spare=2, indi
             render = fat if fat else [(x * 0.5 + 1.0, y * 0.5 + 2.0, z * 0.5 + 3.0) for x, y, z in rigid]
             tris = [(k, k + 1, k + 2) for k in range(0, len(render) - 2, 3)]
             cloth = cloth_record(img, "switch", cloth_arrays(render, tris, bones=len(bones)))
+        elif isinstance(cloth, dict):  # ``66``: the arrays as given (``cloth_arrays`` form)
+            cloth = cloth_record(img, "switch", cloth)
         if cloth:
             rec.put(base + 0x40, "II", *img.append(cloth))
         # V7-T11 / G1-2: +0x04 is the fat vertex count, non-zero exactly for cloth without packed
@@ -1472,9 +1478,10 @@ def build_mat(build: str, textures=(), tags=b"", list_size=None) -> bytes:
     return img.done()
 
 
-def add_app_materials(data: bytes, build: str, looks, materials, shader_maps=None) -> bytes:
+def add_app_materials(data: bytes, build: str, looks, materials, shader_maps=None, flags=None) -> bytes:
     """Add looks and materials to an ``.app``. ``materials`` holds (hash, per-look textures);
-    ``shader_maps`` (material hash -> shader map handle) sets the blocks' shader maps (default 77)."""
+    ``shader_maps`` (material hash -> shader map handle) sets the blocks' shader maps (default 77);
+    ``flags`` (material hash -> per-look ``dwFlags``, ``67``) the per-look records' first word (default 0)."""
     order = order_of(build)
     img = Image(0, order)
     img.b = bytearray(data)
@@ -1491,6 +1498,8 @@ def add_app_materials(data: bytes, build: str, looks, materials, shader_maps=Non
             row = Image(look_size, order)
             row.raw(0x18, material_block(img, build, textures, (shader_maps or {}).get(material_hash, 77)))
             row.put(handle_at, "i", 900 + number)
+            if flags and material_hash in flags:
+                row.put(0, "I", flags[material_hash][number])
             rows += row.done()
         record = Image(record_size, order)
         record.put(0, "I", material_hash)

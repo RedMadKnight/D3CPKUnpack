@@ -484,6 +484,8 @@ def cmd_mesh_import(args) -> int:
         _print(f"added {label}")
     for label in removed:
         _print(f"removed {label}")
+    for row in getattr(report, "not_importable", []):  # ``66`` AN3
+        _print(f"not_importable {row['label']}: {row['reason']}")
     for warning in report.warnings:
         _print(f"warning: {warning}")
     parts = f", {len(added)} added, {len(removed)} removed" if added or removed else ""

@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 from . import app_mesh as M
+from . import cloth_skin as CS
 from .app_parts import free_name, name_hash, ps3_name_field
 from .appearance import (
     GEOSET_LOWPOLY, AppearanceFile, Draw, SubObject, _bone_node, _object_name, _unit, export_object_names,
@@ -536,6 +537,8 @@ class ImportReport:
     warnings: list = field(default_factory=list)
     added: list = field(default_factory=list)
     removed: list = field(default_factory=list)
+    # ``66`` AN3: what is read only to check it and is not imported: {"label", "reason"} (``cloth_record_edit``)
+    not_importable: list = field(default_factory=list)
 
 
 @dataclass
@@ -1004,6 +1007,7 @@ def _gltf_matches(doc: GltfDocument, app: AppearanceFile, candidates, skipped, r
                 else:
                     sources[k] = _gltf_source(doc, primitive, worlds[n], joint_map, pwhat)
             matches[(sub.geo_set, sub.index)] = _Match(sources, joint_map, extra)
+            _check_cloth_record(node, sub, report)  # ``66`` AN3
             continue
         # W17-12: a mesh that matches no sub-object, or an editor copy of a matched one
         name = mesh.get("name") if isinstance(mesh.get("name"), str) and mesh.get("name") else node.get("name")
@@ -1024,6 +1028,19 @@ def _gltf_matches(doc: GltfDocument, app: AppearanceFile, candidates, skipped, r
         geo = _new_geo_set(info, name)
         new_parts.append(_NewPart(what, name, geo, sub, info, textures, sources, joint_map))
     return matches, new_parts
+
+
+def _check_cloth_record(node: dict, sub: SubObject, report) -> None:
+    """``66`` AN3: ``extras.d3sno_cloth`` is read only to check it. An edited record (or one given for a sub-object
+    without a cloth record) is reported as ``not_importable`` with the reason ``cloth_record_edit``; the stored
+    record is kept."""
+    extras = node.get("extras")
+    if not isinstance(extras, dict) or CS.EXTRAS_KEY not in extras:
+        return
+    if CS.cloth_record_edited(extras[CS.EXTRAS_KEY], sub.cloth):
+        report.not_importable.append({"label": sub.label, "reason": CS.RECORD_EDIT})
+        report.warnings.append(f"not_importable ({CS.RECORD_EDIT}): {sub.label}: extras.{CS.EXTRAS_KEY} differs from "
+                               "the stored cloth record, which is kept (writing the cloth record is not part of 66)")
 
 
 # --- OBJ sources -------------------------------------------------------------------------------
@@ -1165,7 +1182,7 @@ def _uv_words(uv):
 
 
 def _make_draw(app: AppearanceFile, sub: SubObject, k: int, src: _Source, opts: _Options,
-               joint_map, warnings: list[str]) -> Draw:
+               joint_map, warnings: list[str], cloth=None) -> Draw:
     stored = sub.draws[k]
     label = _label(sub, k)
     n = len(src.positions)
@@ -1173,7 +1190,8 @@ def _make_draw(app: AppearanceFile, sub: SubObject, k: int, src: _Source, opts: 
         raise FormatError(f"{label}: {n} vertices, indices are u16 (at most {MAX_VERTICES}, W16-11)")
     if keeps_every_value(sub) and n != len(stored.positions):
         raise _kept_refusal(sub, k, f"vertex count ({len(stored.positions)} -> {n})")
-    if src.form == "gltf" and src.has_joints != stored.skinned:
+    # ``66`` AN3: the joints of a fat draw skinned from its compact influences (``cloth``) go to that list
+    if src.form == "gltf" and src.has_joints != stored.skinned and not (cloth is not None and src.has_joints):
         kind = "with joints for a rigid" if src.has_joints else "without joints for a skinned"
         raise FormatError(f"{label}: a primitive {kind} draw; flag bits are not changed (W16-8, Q376)")
     same = n == len(stored.positions)
@@ -1628,6 +1646,8 @@ def import_mesh_report(template_app, document, *, flip_v=False, lightmap_v_scale
         matches, new_parts = _obj_matches(document, app, candidates, skipped, report)
 
     changed: list[tuple[SubObject, int, Draw]] = []  # template draws changed in place
+    cloth_skins = CS.skinned_fat_draws(app, candidates)  # ``66`` AN1, AN3
+    influence_edits: dict = {}  # id(sub-object) -> its new compact influence list (AN3)
     plans: dict = {}  # id(sub-object) -> (draws, {template k: draw}) or None when it goes (W17-13)
     structural = False  # a part is added or removed
     for sub in candidates:
@@ -1640,8 +1660,15 @@ def import_mesh_report(template_app, document, *, flip_v=False, lightmap_v_scale
         draws, by_k = [], {}
         for k, stored in enumerate(sub.draws):
             label = _label(sub, k)
+            edited = False
             if k in found:
-                draw = _make_draw(app, sub, k, found[k], opts, match.joint_map, report.warnings)
+                skin = cloth_skins.get((sub.geo_set, sub.index, k))
+                draw = _make_draw(app, sub, k, found[k], opts, match.joint_map, report.warnings, skin)
+                if skin is not None and found[k].influences is not None:  # ``66`` AN3
+                    new = CS.influence_bytes(skin, found[k].influences, match.joint_map, label)
+                    if new is not None:
+                        influence_edits[id(sub)] = new
+                        edited = True
             elif not stored.positions:
                 draw = stored
             elif opts.missing == "empty":
@@ -1653,8 +1680,10 @@ def import_mesh_report(template_app, document, *, flip_v=False, lightmap_v_scale
                 continue
             else:
                 draw = stored
-            if draw is stored:
+            if draw is stored and not edited:
                 report.kept.append(label)
+            elif draw is stored:
+                report.changed.append(label)  # ``66`` AN3: only its compact influences
             else:
                 report.changed.append(label)
                 changed.append((sub, k, draw))
@@ -1687,12 +1716,14 @@ def import_mesh_report(template_app, document, *, flip_v=False, lightmap_v_scale
         report.kept.extend(_label(sub, k) for k in range(len(sub.draws)))
 
     lists = []
-    for subs in (app.sub_objects, app.extra_sub_objects):
+    places: dict = {}  # id(template sub-object) -> (geo set, index) in the output (``66`` AN3)
+    for g, subs in enumerate((app.sub_objects, app.extra_sub_objects)):
         out = []
         for sub in subs:
             plan = plans.get(id(sub), ())
             if plan is None:
                 continue
+            places[id(sub)] = (g, len(out))
             if plan == ():
                 out.append(sub)
                 continue
@@ -1712,8 +1743,9 @@ def import_mesh_report(template_app, document, *, flip_v=False, lightmap_v_scale
                                             report.warnings))
         structural = True
 
-    if not changed and not structural:
-        return bytes(app.source), report  # W16-11 rule 1
+    edits = {places[i]: data for i, data in influence_edits.items()}
+    if not changed and not structural:  # W16-11 rule 1; ``66`` AN3: the compact influences in place
+        return CS.patch_influences(bytes(app.source), app.build, edits), report
     mesh = dataclasses.replace(app, sub_objects=lists[0], extra_sub_objects=lists[1])
     try:
         out, parts = M.write_app_mesh_report(app, mesh, derive=True, keep_skin_bytes=True)  # V21-2
@@ -1728,6 +1760,7 @@ def import_mesh_report(template_app, document, *, flip_v=False, lightmap_v_scale
                     raise FormatError(single.message) from None
                 raise FormatError(f"{_label(one[0], one[1])}: {single.message}") from None
         raise FormatError(f"{'; '.join(_label(s, k) for s, k, _ in changed)}: {exc.message}") from None
+    out = CS.patch_influences(out, app.build, edits)  # ``66`` AN3
     removed = [label for sub, _, draw in changed if (label := _dropped_label(sub, draw)) is not None]
     report.removed = removed + [label for label in parts.removed if label not in removed]
     report.added = list(parts.added)

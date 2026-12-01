@@ -28,9 +28,10 @@ ACR_A, ACR_B, APP_A, APP_B, ANS_A, ANS_P, ANI_1, ANI_2, MAT_A = 6001, 6002, 6101
 TEX_1, TEX_2, TEX_B, MISSING_ANI = 6501, 6502, 6503, 6399
 O = "<"
 # the appearance builder gives the per-look material the handle 900 (B's appearance links it too)
-A_FILES = {"data/acr/6001.json", "meshes/6101.glb", "data/ans/6201.json", "data/ans/6202.json", "anims/6301.glb",
+# ``67`` AP2: an appearance's mesh comes with ``data/app/<h>.json``
+A_FILES = {"data/acr/6001.json", "meshes/6101.glb", "data/app/6101.json", "data/ans/6201.json", "data/ans/6202.json", "anims/6301.glb",
            "anims/6302.glb", "data/mat/900.json", "textures/6501.png", "textures/6502.png"}
-B_FILES = {"data/acr/6002.json", "meshes/6102.glb", "textures/6503.png", "data/mat/900.json", "textures/6501.png",
+B_FILES = {"data/acr/6002.json", "meshes/6102.glb", "data/app/6102.json", "textures/6503.png", "data/mat/900.json", "textures/6501.png",
            "textures/6502.png"}
 
 
@@ -126,7 +127,7 @@ class Walk(Base):
 
     def test_groups(self):
         result = self.ok(["acr:A"], groups="acr,app")
-        self.assertEqual(self.written(), {"data/acr/6001.json", "meshes/6101.glb"})
+        self.assertEqual(self.written(), {"data/acr/6001.json", "meshes/6101.glb", "data/app/6101.json"})
         self.assertEqual(result.manifest["options"]["groups"], ["acr", "app"])
         # the walk does not go into the other groups: no file of them is reached (none is noted as filtered)
         self.assertFalse([(g, f) for g, c in result.coverage["groups"].items() for f in c["files"]
@@ -169,8 +170,9 @@ class Walk(Base):
         gives nothing."""
         with mock.patch("d3sno.links.links_of", lambda *args, **kwargs: []):
             self.ok(["acr:A"])
-        self.assertEqual(self.written(), {"data/acr/6001.json", "meshes/6101.glb", "data/ans/6201.json",
-                                          "data/ans/6202.json", "anims/6301.glb", "anims/6302.glb"})
+        self.assertEqual(self.written(), {"data/acr/6001.json", "meshes/6101.glb", "data/app/6101.json",
+                                          "data/ans/6201.json", "data/ans/6202.json", "anims/6301.glb",
+                                          "anims/6302.glb"})
 
     def test_companion_from_any_archive(self):
         """ES2: an animation's ``.can`` is read from whichever archive holds it, also one ``--archives`` leaves out."""
@@ -365,7 +367,7 @@ class ApplySelect(Base):
 class Version(unittest.TestCase):
     def test_version(self):
         self.assertGreaterEqual(tuple(int(p) for p in d3sno.__version__.split(".")), (0, 27, 0))
-        self.assertEqual(d3sno.STAGE, 27)
+        self.assertGreaterEqual(d3sno.STAGE, 27)
 
 
 if __name__ == "__main__":

@@ -127,6 +127,8 @@ class SubObject:
     template_part: tuple[int, int] | None = field(default=None, compare=False)
     material_source: object = field(default=None, compare=False, repr=False)
     stored_from: object = field(default=None, compare=False, repr=False)
+    # ``67``: ``tNameInfo.dwNameInfo`` (Switch and x360 +0x5C; PS3 stores ``szName`` instead, None). Not compared.
+    name_info: int | None = field(default=None, compare=False)
 
     @property
     def vert_count(self) -> int:
@@ -640,7 +642,7 @@ def _read_switch_sub_objects(
             material_hash=record.u32(0x64), sub_hash=record.u32(0x68),
             flags=record.u32(0x00), has_cloth=record.pair(0x40).size > 0,
             cloth_vertex_count=record.u32(0x04), geo_set=geo_set, index_count=record.i32(0x28),
-            bounds_raw=record.take(0x6C, 24), origin=(geo_set, i),
+            bounds_raw=record.take(0x6C, 24), origin=(geo_set, i), name_info=record.u32(0x5C),
         )
         if sub.has_cloth:
             _read_sub_cloth(view, record.pair(0x40), build, sub, warnings)
@@ -974,7 +976,7 @@ def _flat(rows) -> list:
 
 
 def _gltf_primitive(
-    buf: _GltfBuffer, draw: Draw, flip_v: bool, lightmap_v_scale: float | None,
+    buf: _GltfBuffer, draw: Draw, flip_v: bool, lightmap_v_scale: float | None, cloth=None,
 ) -> dict:
     count = len(draw.positions)
     positions = fstruct.pack(f"<{count * 3}f", *_flat(draw.positions))
@@ -1010,6 +1012,14 @@ def _gltf_primitive(
             fstruct.pack(f"<{len(draw.indices)}H", *draw.indices),
             _USHORT, "SCALAR", len(draw.indices), _ELEMENTS,
         )
+    if cloth is not None:  # ``66`` AN1: a fat draw skinned from its compact influences
+        attributes["JOINTS_0"] = buf.add(
+            fstruct.pack(f"<{count * 4}H", *_flat(cloth.joints)), _USHORT, "VEC4", count, _ARRAY,
+        )
+        attributes["WEIGHTS_0"] = buf.add(
+            fstruct.pack(f"<{count * 4}f", *_flat(cloth.weights)), _FLOAT, "VEC4", count, _ARRAY,
+        )
+        return primitive
     if draw.joints is None:
         return primitive
     weights = []
@@ -1235,10 +1245,20 @@ def to_gltf(
     ``extras.d3sno.no_indices`` true. V21-5: repeated object names (mesh and node) are written as
     ``<name>__sub<i>``. W17-12: mesh ``extras.d3sno`` also holds ``name`` (the ps3 sub-object name;
     on switch / x360, which store none, the object name) and ``material`` (the material hash).
+
+    ``66`` AN1: a fat draw of an appearance with bones is skinned from its compact influences
+    (``cloth_skin.cloth_skin``); AN2: the node of a sub-object with a cloth record carries
+    ``extras.d3sno_cloth`` (``cloth_skin.cloth_json``). ``67`` AP1: every sub-object node carries
+    ``extras.d3sno_part`` (``parts_looks.part_json``).
     """
     buf = _GltfBuffer()
     materials = _GltfMaterials(buf, texture_resolver)
-    skinned = any(d.joints is not None for sub in export_sub_objects(app, low_poly) for d in sub.draws)
+    from .cloth_skin import EXTRAS_KEY, cloth_json, skinned_fat_draws
+    from .parts_looks import EXTRAS_KEY as PART_KEY, part_json
+
+    cloth_skins = skinned_fat_draws(app, export_sub_objects(app, low_poly))  # ``66`` AN1
+    skinned = bool(cloth_skins) or any(
+        d.joints is not None for sub in export_sub_objects(app, low_poly) for d in sub.draws)
     nodes, roots, skin_root = skeleton_nodes(app, skinned)
     skins = []
     if skinned:
@@ -1283,7 +1303,7 @@ def to_gltf(
             if lightmap_resolver is not None:  # ``43`` W19-1, W19-2, ``44`` W20-2
                 scale, uri, export_info, layers = _uv2_choice(
                     draw, lightmap_handle, lightmap, rows, block, texture_resolver)
-            primitive = _gltf_primitive(buf, draw, flip_v, scale)
+            primitive = _gltf_primitive(buf, draw, flip_v, scale, cloth_skins.get((sub.geo_set, sub.index, k)))
             primitive["material"] = materials.material(handle, k, uri, layers, modes)
             info: dict = {"draw": k}
             if not draw.indices:
@@ -1298,6 +1318,9 @@ def to_gltf(
         node = {"name": name, "mesh": len(meshes)}
         if skinned and any("JOINTS_0" in p["attributes"] for p in primitives):
             node["skin"] = 0
+        node["extras"] = {PART_KEY: part_json(app, sub)}  # ``67`` AP1
+        if sub.cloth is not None:  # ``66`` AN2
+            node["extras"][EXTRAS_KEY] = cloth_json(sub.cloth)
         # W17-12: the sub-object's name (switch / x360 store none: the object name) and material
         mesh_info: dict = {"geo_set": sub.geo_set, "sub_object": sub.index,
                            "name": sub.name if app.build == "ps3" and sub.name else name}
@@ -1335,8 +1358,11 @@ def to_gltf(
 def to_gltf_skeleton(app: AppearanceFile, extend=None, low_poly: bool = True) -> dict:
     """``41`` V26-3: the joint nodes of ``to_gltf`` only (same names, order and V26-2 root node),
     no mesh, skin or images. ``extend(buffer, document)`` runs before the buffer is sealed."""
+    from .cloth_skin import skinned_fat_draws
+
     buf = _GltfBuffer()
-    skinned = any(d.joints is not None for sub in export_sub_objects(app, low_poly) for d in sub.draws)
+    skinned = bool(skinned_fat_draws(app, export_sub_objects(app, low_poly))) or any(  # ``66`` AN1, as ``to_gltf``
+        d.joints is not None for sub in export_sub_objects(app, low_poly) for d in sub.draws)
     nodes, roots, _ = skeleton_nodes(app, skinned)
     document: dict = {"asset": {"version": "2.0", "generator": "d3sno"}, "scene": 0, "scenes": [{"nodes": roots}]}
     if nodes:

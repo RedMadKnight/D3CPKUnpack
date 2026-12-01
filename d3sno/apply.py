@@ -155,6 +155,7 @@ class _Change:
     warnings: list
     fields: list | None = None  # W22-11: the changed paths with old and new values
     also: list = field(default_factory=list)  # W22-8, W22-10: other files written for this entry
+    not_importable: list = field(default_factory=list)  # ``66`` AN3: {"label", "reason"} read only to check them
 
 
 class _Apply:
@@ -165,6 +166,7 @@ class _Apply:
         self.segment, self.profile = bool(segment), bool(profile)  # ``51`` AB7
         self.manifest, self.given_build = manifest, build
         self.dry_run, self.copy_unchanged, self.only, self.mesh = dry_run, copy_unchanged, only, mesh
+        self.mesh_not_importable: list = []  # ``66`` AN3: of the mesh entry being imported
         options = manifest.get("options") if isinstance(manifest.get("options"), dict) else {}
         self.options = options
         groups = options.get("groups") or None
@@ -355,6 +357,7 @@ class _Apply:
         app = appearance.parse_appearance(template, self.run.build)
         document = mesh_import.read_gltf(target.read_bytes())
         out, report = mesh_import.import_mesh_report(app, document, **self.mesh)
+        self.mesh_not_importable = list(report.not_importable)  # ``66`` AN3
         return out, list(report.warnings)
 
     def import_texture(self, template: bytes, entry: dict) -> tuple[bytes, list]:
@@ -520,6 +523,7 @@ class _Apply:
         try:
             item, template = self.template(entry)
             fields, also = None, []
+            self.mesh_not_importable = []
             try:
                 if kind == "meshes":
                     data, warnings = self.import_mesh(template, target)
@@ -537,7 +541,8 @@ class _Apply:
             if data != template and not targets:  # ``50`` AA4: a new file that no copy can take
                 raise _Refusal("no_copy_matches", "the import gives a new file, but every stored copy differs from "
                                                   "the template: " + "; ".join(copy_warnings))
-            found = _Change(data, targets if data != template else [], [*warnings, *copy_warnings], fields, also)
+            found = _Change(data, targets if data != template else [], [*warnings, *copy_warnings], fields, also,
+                            list(self.mesh_not_importable))
         except _Refusal as refusal:
             if kind == "textures":
                 self.templates[key] = refusal
@@ -654,6 +659,8 @@ class _Apply:
                     extra["fields_total"] = len(fields)
             if found.also:
                 extra["also_written"] = sorted({name for _, name, _ in found.also})
+            if found.not_importable:  # ``66`` AN3: read only to check it (``cloth_record_edit``)
+                extra["not_importable"] = found.not_importable
             self.row(entry, "applied" if found.targets or found.also else "no_effect", archives=archives,
                      warnings=list(found.warnings), **extra)
 

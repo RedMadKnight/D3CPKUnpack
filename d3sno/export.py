@@ -34,6 +34,7 @@ from . import (
 )
 from .binary import FormatError
 from .mesh_import import gltf_to_glb
+from . import parts_looks
 from .power import TagMap, TagRecord
 from .sno import group_by_extension, group_by_id, parse_header
 from .transform import quat_normalise
@@ -284,6 +285,7 @@ def _actor_json(data: bytes, build: str) -> dict:
             "bound_cylinder_base", "bound_cylinder_height", "bound_cylinder_radius", "bound_sphere_center",
             "bound_sphere_radius", "bound_box_min", "bound_box_extent")},
         "actor_type": _record(rec).get("actor_kind"),
+        "looks": parts_looks.actor_looks(rec),  # ``67`` AP3
         "warnings": found.warnings,
     }
 
@@ -1134,11 +1136,20 @@ class _Run:
         wanted = sorted(set(wanted) | {h for sub in appearance.export_sub_objects(app, True)
                                        if any(d.positions for d in sub.draws)
                                        for h in self.layer_textures(app, sub)})
+        from .parts_looks import app_json
+
         self.emit(item, [(f"meshes/{item.handle}.glb",
-                          lambda: _mesh_glb(app, item.handle, self.lightmap, self.uv2_rows, self.stage_modes), {})])
+                          lambda: _mesh_glb(app, item.handle, self.lightmap, self.uv2_rows, self.stage_modes), {}),
+                         (f"data/app/{item.handle}.json", lambda: dumps(app_json(app)), {})])  # ``67`` AP2
         missing = [h for h in wanted if h not in self.tex_handles]
         if missing:
             self.note(item, "missing_dependency", True, None, needs=[_link(44, h) for h in missing])
+        from .cloth_skin import UNWEIGHTED, unweighted_vertices
+
+        unweighted = unweighted_vertices(app, appearance.export_sub_objects(app, True))  # ``66`` AN1
+        if unweighted:
+            self.note(item, UNWEIGHTED, True, "render vertices whose compact influence bytes are all 0 get joint 0 "
+                      "with weight 1", sub_objects=unweighted, vertices=sum(len(u["vertices"]) for u in unweighted))
         return True
 
     def shader_names(self, shader_map: int):

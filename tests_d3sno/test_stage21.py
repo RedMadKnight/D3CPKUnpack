@@ -245,6 +245,9 @@ class OneEditEach(unittest.TestCase):
         entries_one, entries_two = one.pop("entries"), two.pop("entries")
         self.assertEqual(one, two)
         for a, b in zip(entries_one, entries_two):
+            if a["path"] == f"data/app/{F.APP}.json":  # ``67`` AP2: same content, from the changed mesh file
+                self.assertEqual(a["output_hash"], b["output_hash"])
+                a, b = ({**e, "source": {k: v for k, v in e["source"].items() if k != "hash"}} for e in (a, b))
             if a["path"] in (TEX_PATH, MESH_PATH, TEXT_PATH):
                 self.assertNotEqual(a["output_hash"], b["output_hash"])
                 a, b = dict(a), dict(b)
