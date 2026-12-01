@@ -51,7 +51,8 @@ EXIT_OK, EXIT_STOPPED, EXIT_REFUSED = 0, 1, 2
 # W18-4 to W18-8, in the order the export runs them (textures before the meshes that name them,
 # meshes before the animations that need them).
 # ``55`` W23-7: the 31 effect groups follow, part of the default selection
-EXPORT_GROUPS = ("tex", "app", "ani", "acr", "mon", "mat", "scn", "wrl", "lvl", "mrk", "phm", "stl") + effects.GROUPS
+# ``63`` AK1: ``ans`` is an export group (it was read only)
+EXPORT_GROUPS = ("tex", "app", "ani", "acr", "ans", "mon", "mat", "scn", "wrl", "lvl", "mrk", "phm", "stl") + effects.GROUPS
 REASONS = ("parse_error", "not_decoded", "missing_dependency", "filtered", "unsupported_build",
            "duplicate_differs") + effects.FINDINGS  # ``55`` W23-2 to W23-5: findings on exported files
 OPEN = "open"
@@ -69,7 +70,7 @@ TANGENT_NOTE = ("no tangents are stored; a viewer computes them from TEXCOORD_0 
                 "normals, e.g. by the MikkTSpace method; vertices of mirrored UV islands get bitangent sign -1")
 TICKS_PER_SECOND = 60
 TRAVEL_NODE = "d3sno_travel"
-_READ_ONLY = ("ans", "shm", "shd")  # read for other groups, never exported (``44`` W20-1: shader maps;
+_READ_ONLY = ("shm", "shd")  # read for other groups, never exported (``44`` W20-1: shader maps;
 # ``48`` Z3: shaders, for the address modes of their stages)
 _INDEX_NAMES = re.compile(r"^(coretoc|commontoc|act[1-5]toc)\.dat$", re.IGNORECASE)
 _X360_LOCALE = re.compile(r"^([a-z]{2}[A-Z]{2})_")
@@ -281,6 +282,38 @@ def _actor_json(data: bytes, build: str) -> dict:
         "actor_type": _record(rec).get("actor_kind"),
         "warnings": found.warnings,
     }
+
+
+ANIM_TAG_TABLE = "anim"  # ``63`` AK2: the tag names of an anim set (``15`` rule 1)
+
+
+def _anim_record(record: TagRecord) -> dict:
+    """``63`` AK2: the export's tag record with the tag's ``name`` from the table ``anim`` and, for a record of
+    type 2, its ``animation`` link (null for -1)."""
+    from . import tags
+
+    out = _tag_record(record)
+    out["name"] = tags.tag_name(ANIM_TAG_TABLE, record.tag)
+    if record.type == 2:
+        out["animation"] = _link(group_by_extension("ani").id, record.value) if isinstance(record.value, int)             else None
+    return out
+
+
+def _anim_map(tag_map: TagMap) -> dict:
+    out = {"records": [_anim_record(r) for r in tag_map.records]}
+    if tag_map.error:
+        out["error"] = tag_map.error
+    return out
+
+
+def _anim_set_json(data: bytes, build: str) -> dict:
+    """``63`` AK2: an anim set: its parent as a link, the default tag map and every weapon tag map in stored
+    order with its index (the empty ones too). The parent is not merged in."""
+    found = anims.parse_anim_set(data, build)
+    return {"header": _header(found.header), "build": found.build,
+            "parent": _link(group_by_extension("ans").id, found.parent),
+            "default": _anim_map(found.default),
+            "weapons": [{"index": i, **_anim_map(m)} for i, m in enumerate(found.weapons)]}
 
 
 def _monster_json(data: bytes, build: str) -> dict:
@@ -853,9 +886,10 @@ class _Run:
         for item in self.items_of("ani"):
             self.export_item(item, self.job_animation)
         json_jobs = {"acr": lambda d, b, i: _actor_json(d, b), "mon": lambda d, b, i: _monster_json(d, b),
+                     "ans": lambda d, b, i: _anim_set_json(d, b),
                      "mat": lambda d, b, i: _material_json(d, b), "lvl": lambda d, b, i: _level_area_json(d, b),
                      "mrk": lambda d, b, i: _marker_set_json(d, b), "phm": lambda d, b, i: _collision_json(d, b)}
-        for ext in ("acr", "mon", "mat"):
+        for ext in ("acr", "ans", "mon", "mat"):  # ``63`` AK1
             for item in self.items_of(ext):
                 self.export_item(item, self.json_job(json_jobs[ext]))
         for item in self.items_of("scn"):

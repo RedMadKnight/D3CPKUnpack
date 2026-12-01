@@ -62,7 +62,7 @@ class Layout(Exported):
         result = self.export()
         self.assertEqual(result.exit_code, 0, result.message)
         expected = {"manifest.json", "coverage.json", "meshes/600.glb", "meshes/601.glb", "anims/700.glb",
-                    "textures/500.png", "textures/502.png", "textures/503.png", "data/acr/100.json",
+                    "textures/500.png", "textures/502.png", "textures/503.png", "data/acr/100.json", "data/ans/800.json",
                     "data/mon/110.json", "data/mat/1100.json", "data/scn/1200.json", "data/wrl/1400.json",
                     "data/lvl/1600.json", "data/mrk/1300.json", "data/phm/1000.json", "data/text/enUS/1500.json",
                     *(f"textures/501_f{k}.png" for k in range(6))}

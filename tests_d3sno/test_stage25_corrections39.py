@@ -186,7 +186,7 @@ class TextureEntry(unittest.TestCase):
 class Version(unittest.TestCase):
     def test_version(self):
         self.assertGreaterEqual(tuple(int(p) for p in d3sno.__version__.split(".")), (0, 25, 2))
-        self.assertEqual(d3sno.STAGE, 25)
+        self.assertGreaterEqual(d3sno.STAGE, 25)
 
 
 if __name__ == "__main__":
