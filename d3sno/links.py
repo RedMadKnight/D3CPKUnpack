@@ -492,10 +492,11 @@ def _ext_of(name: str) -> str:
     return base.rpartition(".")[2].lower() if "." in base else ""
 
 
-def build_index(game_dir, *, build: str | None = None, archives=None) -> LinkIndex:
+def build_index(game_dir, *, build: str | None = None, archives=None, cache=None) -> LinkIndex:
     """W24-6: read every file of the 59 types and every ``.gam`` of ``game_dir`` once per handle (the first copy
     in sorted archive-name order, as the export does), resolve every link (W24-4). ``archives``: base-name
-    patterns, as the export's ``--archives``. Raises ``LinkRefused`` for a folder the export would refuse."""
+    patterns, as the export's ``--archives``. Raises ``LinkRefused`` for a folder the export would refuse. ``69``
+    FO2: ``cache`` (an ``open_cache.OpenCache``) gives and keeps the archive tables and index files."""
     from . import archive
     from . import export as X
     from .balance import gbid, parse_balance
@@ -505,13 +506,14 @@ def build_index(game_dir, *, build: str | None = None, archives=None) -> LinkInd
         raise LinkRefused(f"{game_dir}: not a directory")
     if build is not None and build not in ("ps3", "switch", "x360"):
         raise LinkRefused(f"--build {build!r}: give ps3, switch or x360")
-    run = X._Run(game, game, archives, [], False, False, build)
+    run = X._Run(game, game, archives, [], False, False, build, cache=cache)
     try:
         try:
             run.open_archives()
             run.read_indexes()
         except X.ExportRefused as exc:
             raise LinkRefused(str(exc)) from None
+        run.save_cache()  # ``69`` FO2
         index = LinkIndex(run.build)
         index.unread_files.extend(run.unread)
         for (group, handle), name in run.names.items():

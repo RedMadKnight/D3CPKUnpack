@@ -34,7 +34,7 @@ from . import (
 )
 from .binary import FormatError
 from .mesh_import import gltf_to_glb
-from . import hardpoints, parts_looks
+from . import hardpoints, open_cache, parts_looks
 from .power import TagMap, TagRecord
 from .sno import group_by_extension, group_by_id, parse_header
 from .transform import quat_normalise
@@ -553,6 +553,7 @@ class _Item:
     read_error: str | None = None
     hash: str | None = None
     differs: list = field(default_factory=list)
+    stem: str = ""  # ``64`` ES1: the name without its folder and extension, lower case (``69``: computed once)
 
 
 class _ByName:
@@ -579,7 +580,9 @@ class _ByName:
         return found
 
 
-def _open_archive(path: Path):
+def _open_archive(path: Path, cache=None):
+    """The archive's tables and its (mmap, file) pair; ``69`` FO2: with ``cache`` the tables come from the cache when
+    its key matches. Returns (archive, held, cached payload or None)."""
     handle = open(path, "rb")
     try:
         if os.fstat(handle.fileno()).st_size < 4:
@@ -589,11 +592,182 @@ def _open_archive(path: Path):
         handle.close()
         raise
     try:
-        return archive.read_archive(view, strict=False), (view, handle)
+        payload = cache.load(path, "archive") if cache is not None else None
+        if payload is not None:
+            try:
+                if payload.get("strict") is not False or not isinstance(payload.get("indexes"), dict):
+                    raise ValueError("not in the cached form")
+                return open_cache.archive_from_tables(view, payload["tables"]), (view, handle), payload
+            except (ValueError, KeyError) as exc:
+                cache.damaged(path, str(exc))
+        return archive.read_archive(view, strict=False), (view, handle), None
     except Exception:
         view.close()
         handle.close()
         raise
+
+
+CACHE_DIR = open_cache.DEFAULT_DIR  # ``69`` FO2: the CLI export's cache inside OUT_DIR
+
+
+def _toc_rows(data: bytes, build: str) -> list:
+    """The (group, handle, name) rows of an index file (``index.parse_core_toc``)."""
+    return [[e.group, e.handle, e.name] for e in index.parse_core_toc(data, build).entries]
+
+
+class OpenFolder:
+    """``69`` FO2, FO3: a game folder opened once: its recognised archives (tables, ``mmap`` data), what could not
+    be read, and the names of its index files. ``cache`` (an ``open_cache.OpenCache``) gives and keeps the tables
+    and parsed index files. ``serve`` keeps one open for many exports; ``export_game`` opens its own."""
+
+    def __init__(self, game: Path, build=None, cache=None) -> None:
+        self.game = game
+        self.given_build = build
+        self.cache = cache
+        self.handles: list = []
+        self.archive_unread: list[dict] = []
+        self.index_unread: list[dict] = []
+        self.all_archives: dict[str, archive.CpkArchive] = {}
+        self.archive_paths: dict[str, Path] = {}
+        self.payloads: dict[str, dict | None] = {}  # stem -> the cached payload, None when read anew
+        self.dirty: set[str] = set()
+        self.build = None
+        self.names: dict[tuple[int, int], str] = {}
+        self.name_handles: dict[tuple[int, str], int] = {}
+        self.listings: dict[str, list] = {}
+
+    def close(self) -> None:
+        for view, handle in self.handles:
+            view.close()
+            handle.close()
+        self.handles.clear()
+
+    def listing(self, stem: str) -> list:
+        """``69`` FO1: (ext, name, locale key, item key, full name, entry, stem) of every file of an archive that a run
+        lists (``_Run.list_files``), worked out once per open folder."""
+        if stem not in self.listings:
+            cpk = self.all_archives[stem]
+            wanted = {ext for ext in (*EXPORT_GROUPS, *_READ_ONLY) if group_by_extension(ext) is not None}
+            rows = []
+            for entry in cpk.files:
+                if entry.name is None:
+                    continue
+                full = entry.name
+                name = full.partition("|")[0]
+                ext = name.rpartition(".")[2].lower() if "." in name.rpartition("\\")[2] else ""
+                if ext not in wanted:
+                    continue
+                where = _locale(full, stem) if ext == "stl" else None
+                short = name.replace("/", "\\").partition("\\")[2].rpartition(".")[0].lower()
+                rows.append((ext, name, where, (name.lower(), where), full, entry, short))
+            self.listings[stem] = rows
+        return self.listings[stem]
+
+    def open(self) -> "OpenFolder":
+        try:
+            self.open_archives()
+            self.read_indexes()
+            self.save()
+        except BaseException:
+            self.close()
+            raise
+        return self
+
+    def open_archives(self) -> None:
+        found = sorted((p for p in self.game.rglob("*") if p.is_file() and p.suffix.lower() == ".cpk"),
+                       key=lambda p: (p.stem.lower(), str(p.relative_to(self.game)).lower()))
+        recognised: dict[str, archive.CpkArchive] = {}
+        lowered: set[str] = set()
+        for path in found:
+            stem = path.stem
+            if stem.lower() in lowered:
+                self.archive_unread.append({"archive": stem, "message": "a second archive with this base name"})
+                continue
+            try:
+                cpk, held, payload = _open_archive(path, self.cache)
+            except (FormatError, OSError, ValueError, struct.error) as exc:
+                self.archive_unread.append({"archive": stem, "message": str(exc)})
+                continue
+            self.handles.append(held)
+            recognised[stem] = cpk
+            lowered.add(stem.lower())
+            self.archive_paths[stem] = path
+            self.payloads[stem] = payload
+            if payload is None and self.cache is not None:
+                self.dirty.add(stem)
+        if not recognised:
+            raise ExportRefused(f"{self.game.name or self.game}: no recognised archive")
+        builds = sorted({cpk.header.build for cpk in recognised.values()})
+        if len(builds) > 1:
+            raise ExportRefused(f"the archives are of several builds: {', '.join(builds)}")
+        self.build = builds[0]
+        if self.given_build is not None and self.given_build != self.build:
+            raise ExportRefused(f"--build {self.given_build}: the archives are {self.build}")
+        self.all_archives = recognised
+
+    def _loose_rows(self, path: Path):
+        """The rows (or the error message) of a loose index file, through the cache."""
+        payload = self.cache.load(path, "index") if self.cache is not None else None
+        if payload is not None and ("rows" in payload or "error" in payload):
+            return payload.get("rows"), payload.get("error")
+        try:
+            rows, error = _toc_rows(path.read_bytes(), self.build), None
+        except (FormatError, OSError, struct.error) as exc:
+            rows, error = None, str(exc)
+        if self.cache is not None:
+            self.cache.store(path, "index", {"rows": rows} if error is None else {"error": error})
+        return rows, error
+
+    def _entry_rows(self, stem: str, cpk, entry):
+        """The rows (or the error message) of an index file inside an archive, through the archive's cache entry."""
+        payload = self.payloads.get(stem)
+        known = payload["indexes"].get(entry.name) if payload is not None else None
+        if isinstance(known, dict) and ("rows" in known or "error" in known):
+            return known.get("rows"), known.get("error")
+        try:
+            rows, error = _toc_rows(cpk.read_file(entry), self.build), None
+        except (FormatError, OSError, struct.error) as exc:
+            rows, error = None, str(exc)
+        if self.cache is not None:
+            if payload is None:
+                payload = self.payloads[stem] = {"strict": False, "tables": None, "indexes": {}}
+            payload["indexes"][entry.name] = {"rows": rows} if error is None else {"error": error}
+            self.dirty.add(stem)
+        return rows, error
+
+    def read_indexes(self) -> None:
+        """CoreTOC (or the six x360 TOC files) beside the archives and inside any recognised
+        archive; the first name of each (group, handle) wins, in sorted order."""
+        sources = []
+        for path in sorted(p for p in self.game.rglob("*") if p.is_file() and _INDEX_NAMES.match(p.name)):
+            sources.append((path.name, lambda path=path: self._loose_rows(path)))
+        for stem in sorted(self.all_archives, key=str.lower):
+            cpk = self.all_archives[stem]
+            for entry in sorted((e for e in cpk.files if e.name), key=lambda e: e.name.lower()):
+                base = entry.name.replace("/", "\\").rpartition("\\")[2]
+                if _INDEX_NAMES.match(base):
+                    sources.append((f"{stem}:{entry.name}", lambda s=stem, c=cpk, e=entry: self._entry_rows(s, c, e)))
+        for label, read in sources:
+            rows, error = read()
+            if error is not None:
+                self.index_unread.append({"index": label.rpartition(":")[2], "message": error})
+                continue
+            for group, handle, name in rows:
+                key = (group & 0xFFFFFFFF, handle & 0xFFFFFFFF)
+                self.names.setdefault(key, name)
+                self.name_handles.setdefault((key[0], name.lower()), key[1])
+
+    def save(self) -> None:
+        """Write the cache entries of the archives read anew or with new index entries."""
+        if self.cache is None:
+            return
+        for stem in sorted(self.dirty, key=str.lower):
+            payload = self.payloads.get(stem) or {"strict": False, "indexes": {}}
+            payload = {**payload, "strict": False,
+                       "tables": open_cache.archive_tables(self.all_archives[stem])}
+            self.cache.store(self.archive_paths[stem], "archive", payload)
+            self.payloads[stem] = payload
+        self.dirty.clear()
 
 
 def _groups(groups) -> list[str]:
@@ -616,8 +790,12 @@ def _groups(groups) -> list[str]:
 
 
 class _Run:
-    def __init__(self, game: Path, out: Path, archives, groups, all_levels, skip_existing, build, travel=False):
+    def __init__(self, game: Path, out: Path, archives, groups, all_levels, skip_existing, build, travel=False,
+                 folder: OpenFolder | None = None, cache=None):
         self.game, self.out = game, out
+        self.folder = folder  # ``69`` FO3: an open folder (``serve``); None: the run opens its own
+        self.own_folder = folder is None
+        self.cache = cache
         self.travel = bool(travel)
         self.patterns = list(archives) if archives else None
         self.groups = groups
@@ -647,36 +825,25 @@ class _Run:
 
     # --- setup -----------------------------------------------------------------------------
     def close(self) -> None:
-        for view, handle in self.handles:
-            view.close()
-            handle.close()
-        self.handles.clear()
+        if self.own_folder and self.folder is not None:
+            self.folder.close()
+
+    def save_cache(self) -> None:
+        """``69`` FO2: write the cache entries of an own folder (nothing is written before the refusals)."""
+        if self.own_folder and self.folder is not None:
+            self.folder.save()
 
     def open_archives(self) -> None:
-        found = sorted((p for p in self.game.rglob("*") if p.is_file() and p.suffix.lower() == ".cpk"),
-                       key=lambda p: (p.stem.lower(), str(p.relative_to(self.game)).lower()))
-        recognised: dict[str, archive.CpkArchive] = {}
-        for path in found:
-            stem = path.stem
-            if stem.lower() in {s.lower() for s in recognised}:
-                self.unread.append({"archive": stem, "message": "a second archive with this base name"})
-                continue
-            try:
-                cpk, held = _open_archive(path)
-            except (FormatError, OSError, ValueError, struct.error) as exc:
-                self.unread.append({"archive": stem, "message": str(exc)})
-                continue
-            self.handles.append(held)
-            recognised[stem] = cpk
-            self.archive_paths[stem] = path
-        if not recognised:
-            raise ExportRefused(f"{self.game.name or self.game}: no recognised archive")
-        builds = sorted({cpk.header.build for cpk in recognised.values()})
-        if len(builds) > 1:
-            raise ExportRefused(f"the archives are of several builds: {', '.join(builds)}")
-        self.build = builds[0]
-        if self.given_build is not None and self.given_build != self.build:
-            raise ExportRefused(f"--build {self.given_build}: the archives are {self.build}")
+        if self.folder is None:
+            self.folder = OpenFolder(self.game, self.given_build, self.cache)
+            self.folder.open_archives()
+        folder = self.folder
+        if self.given_build is not None and self.given_build != folder.build:
+            raise ExportRefused(f"--build {self.given_build}: the archives are {folder.build}")
+        self.unread.extend(dict(u) for u in folder.archive_unread)
+        self.archive_paths = folder.archive_paths
+        self.build = folder.build
+        recognised = folder.all_archives
         self.all_archives = recognised
         for stem in sorted(recognised, key=str.lower):
             if "cutscene" in stem.lower():
@@ -691,46 +858,26 @@ class _Run:
 
     def read_indexes(self) -> None:
         """CoreTOC (or the six x360 TOC files) beside the archives and inside any recognised
-        archive; the first name of each (group, handle) wins, in sorted order."""
-        sources = []
-        for path in sorted(p for p in self.game.rglob("*") if p.is_file() and _INDEX_NAMES.match(p.name)):
-            sources.append((path.name, lambda path=path: path.read_bytes()))
-        for stem in sorted(self.all_archives, key=str.lower):
-            cpk = self.all_archives[stem]
-            for entry in sorted((e for e in cpk.files if e.name), key=lambda e: e.name.lower()):
-                base = entry.name.replace("/", "\\").rpartition("\\")[2]
-                if _INDEX_NAMES.match(base):
-                    sources.append((f"{stem}:{entry.name}", lambda c=cpk, e=entry: c.read_file(e)))
-        for label, read in sources:
-            try:
-                toc = index.parse_core_toc(read(), self.build)
-            except (FormatError, OSError, struct.error) as exc:
-                self.unread.append({"index": label.rpartition(":")[2], "message": str(exc)})
-                continue
-            for e in toc.entries:
-                key = (e.group & 0xFFFFFFFF, e.handle & 0xFFFFFFFF)
-                self.names.setdefault(key, e.name)
-                self.name_handles.setdefault((key[0], e.name.lower()), key[1])
+        archive; the first name of each (group, handle) wins, in sorted order (``OpenFolder.read_indexes``,
+        once per open folder). The names are shared with the folder and only read."""
+        folder = self.folder
+        if self.own_folder:
+            folder.read_indexes()  # the cache is written by ``save_cache``, after every refusal
+        self.unread.extend(dict(u) for u in folder.index_unread)
+        self.names = folder.names
+        self.name_handles = folder.name_handles
 
     def list_files(self) -> None:
-        wanted = set(EXPORT_GROUPS) | set(_READ_ONLY)
+        coverage = self.coverage
         for stem, cpk in self.archives:
-            for entry in cpk.files:
-                if entry.name is None:
-                    continue
-                full = entry.name
-                name, _, locale = full.partition("|")
-                ext = name.rpartition(".")[2].lower() if "." in name.rpartition("\\")[2] else ""
-                if ext not in wanted or group_by_extension(ext) is None:
-                    continue
-                where = _locale(full, stem) if ext == "stl" else None
-                key = (name.lower(), where)
-                item = self.items[ext].get(key)
+            for ext, name, where, key, full, entry, short in self.folder.listing(stem):
+                items = self.items[ext]
+                item = items.get(key)
                 if item is None:
-                    item = self.items[ext][key] = _Item(ext, name, where, full)
+                    item = items[key] = _Item(ext, name, where, full, stem=short)
                 item.copies.append(_Copy(stem, cpk, entry))
-                if ext in self.coverage:
-                    self.coverage[ext]["found"] += 1
+                if ext in coverage:
+                    coverage[ext]["found"] += 1
 
     def load_old_manifest(self) -> None:
         path = self.out / "manifest.json"
@@ -834,8 +981,7 @@ class _Run:
             for ext, items in self.items.items():
                 for key in sorted(items):
                     item = items[key]
-                    stem = item.name.replace("/", "\\").partition("\\")[2].rpartition(".")[0].lower()
-                    self._stems.setdefault((ext, stem), []).append(item)
+                    self._stems.setdefault((ext, item.stem), []).append(item)
         return self._stems
 
     def item_of(self, group_id: int, handle: int) -> _Item | None:
@@ -1634,10 +1780,15 @@ def _merge_coverage(old: dict | None, new: dict, run_entries: list, manifest: di
 
 def export_game(game_dir, out_dir, *, build=None, archives=None, groups=None, all_levels=False,
                 skip_existing=False, force=False, created: str | None = None, travel=False,
-                select=None) -> ExportResult:
+                select=None, cache=None, folder: OpenFolder | None = None, note=None) -> ExportResult:
     """W18-10: export the archives of ``game_dir`` into ``out_dir`` (W18-1 to W18-9, ``43`` W19-1
     to W19-5; ``travel`` adds the W19-5 travel node to every animation file). ``64`` ES1 to ES4: ``select``
-    (NAMEs) exports the named files and what they need, added to ``out_dir``'s earlier export."""
+    (NAMEs) exports the named files and what they need, added to ``out_dir``'s earlier export.
+
+    ``69`` FO2: ``cache`` (a folder) keeps the opened archives' tables and index files (``open_cache``); the
+    output is the same with or without it. A cache folder inside a git working tree is refused without ``force``.
+    ``note`` gets the cache's messages (stderr by default). FO3: ``folder`` is an ``OpenFolder`` already open
+    (``serve``); the run uses it and leaves it open (``game_dir`` is its folder, ``cache`` is not used)."""
     game = Path(os.path.abspath(game_dir))
     out = Path(os.path.abspath(out_dir))
     run = None
@@ -1654,12 +1805,18 @@ def export_game(game_dir, out_dir, *, build=None, archives=None, groups=None, al
                                 "into a repository (pass --force to export there anyway)")
         if build is not None and build not in ("ps3", "switch", "x360"):
             raise ExportRefused(f"--build {build!r}: give ps3, switch or x360")
+        opened_cache = None
+        if cache is not None and folder is None:
+            if in_git_tree(Path(os.path.abspath(cache))) is not None and not force:
+                raise ExportRefused("the cache folder is inside a git working tree; it holds game file names, and "
+                                    "game content is never put into a repository (pass --force to use it anyway)")
+            opened_cache = open_cache.OpenCache(cache, note)
         if select is not None:
             select = [select] if isinstance(select, str) else [str(s) for s in select]
             if not select:
                 raise ExportRefused("--select names no file")
         chosen = _groups(groups if groups is not None or select is None else list(SELECT_GROUPS))
-        run = _Run(game, out, archives, chosen, all_levels, skip_existing, build, travel)
+        run = _Run(game, out, archives, chosen, all_levels, skip_existing, build, travel, folder, opened_cache)
         run.open_archives()
         run.read_indexes()
         run.list_files()
@@ -1675,6 +1832,7 @@ def export_game(game_dir, out_dir, *, build=None, archives=None, groups=None, al
         return ExportResult(None, None, EXIT_REFUSED, str(exc))
     stopped = None
     try:
+        run.save_cache()  # ``69`` FO2
         out.mkdir(parents=True, exist_ok=True)
         run.load_old_manifest()
         try:

@@ -43,6 +43,7 @@ JSON_KINDS = {"acr": "records", "mon": "records", "mat": "records", "lvl": "reco
               "wrl": "world", "mrk": "world", "phm": "collision",
               **{ext: "records" for ext in EFFECT_GROUPS}}  # ``55`` W23-8: the effect groups are records
 NEVER_APPLIED = ("manifest.json", "coverage.json")  # W21-2
+CACHE_PREFIX = ".d3sno_cache/"  # ``69`` FO2: the export's cache folder is not part of the export
 # results of a changed entry (W21-7)
 RESULTS = ("applied", "no_effect", "not_importable", "filtered", "refused")
 FIELDS_LISTED = 200  # W22-11
@@ -292,7 +293,7 @@ class _Apply:
             changed.append((entry, target))
         for found in sorted(p for p in self.root.rglob("*") if p.is_file()):
             rel = _rel(found, self.root)
-            if rel in NEVER_APPLIED or rel in managed:
+            if rel in NEVER_APPLIED or rel in managed or rel.startswith(CACHE_PREFIX):
                 continue
             self.counts["unmanaged"] += 1
             self.unmanaged.append(rel)

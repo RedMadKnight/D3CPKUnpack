@@ -80,8 +80,25 @@ def cmd_verify(args) -> int:
     return 0 if report.ok else 1
 
 
+def _cache(args):
+    """``69`` FO2: the ``--cache`` folder as an ``open_cache.OpenCache`` (None without one); refused inside a git
+    working tree without ``--force``."""
+    if getattr(args, "cache", None) is None:
+        return None
+    from .export import in_git_tree
+    from .open_cache import OpenCache
+
+    if in_git_tree(Path(os.path.abspath(args.cache))) is not None and not getattr(args, "force", False):
+        raise ValueError("the cache folder is inside a git working tree; it holds game file names, and game "
+                         "content is never put into a repository (pass --force to use it anyway)")
+    return OpenCache(args.cache)
+
+
 def cmd_list(args) -> int:
-    cpk = archive.read_archive(_read(args.archive), strict=False)
+    from .open_cache import read_archive_cached
+
+    cache = _cache(args)
+    cpk = read_archive_cached(Path(args.archive), _read(args.archive), cache, strict=False)
     for entry in cpk.files:
         name = entry.name if entry.name is not None else "?"
         if args.pattern and not fnmatch.fnmatch(name.lower(), args.pattern.lower()):
@@ -499,7 +516,7 @@ def cmd_export(args) -> int:
     result = export.export_game(
         args.game_dir, args.out, build=args.build, archives=args.archives, groups=args.groups,
         all_levels=args.all_levels, skip_existing=args.skip_existing, force=args.force, travel=args.travel,
-        select=args.select)
+        select=args.select, cache=args.cache if args.cache is not None else Path(args.out) / export.CACHE_DIR)
     if result.exit_code == export.EXIT_REFUSED:
         print(f"error: {result.message}", file=sys.stderr)
         return result.exit_code
@@ -515,6 +532,18 @@ def cmd_export(args) -> int:
     return result.exit_code
 
 
+SERVE_NOTE = ("Reads one JSON request per line on stdin and writes one JSON answer per line on stdout: "
+              '{"id": 1, "cmd": "export", "out": "DIR", "select": ["acr:NAME"]}, {"id": 2, "cmd": "list", '
+              '"pattern": "*.acr"}, {"id": 3, "cmd": "quit"}. A ready line comes first.')
+
+
+def cmd_serve(args) -> int:
+    """``69`` FO3: open GAME_DIR once and answer JSON requests on stdin."""
+    from .serve import serve
+
+    return serve(args.game_dir, build=args.build, cache=args.cache, archives=args.archives, force=args.force)
+
+
 def cmd_links(args) -> int:
     """``58`` W24-8: the graph of links of GAME_DIR: the summary line, one query, or the whole index."""
     import json
@@ -527,7 +556,7 @@ def cmd_links(args) -> int:
               "(pass --force to write there anyway)", file=sys.stderr)
         return 2
     try:
-        index = links.build_index(args.game_dir, build=args.build, archives=args.archives)
+        index = links.build_index(args.game_dir, build=args.build, archives=args.archives, cache=_cache(args))
     except links.LinkRefused as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -912,7 +941,7 @@ LINKS_NOTE = (
     "NAME is a CoreTOC name, a handle, EXT:NAME (e.g. acr:Wizard_Male) or a node id (sno:acr:123, gbid:2:-5)."
 )
 
-_WRITE_COMMANDS = ("export", "apply", "links", "create", "texture-import", "mesh-import", "mesh-transplant", "replace", "add")
+_WRITE_COMMANDS = ("export", "apply", "links", "list", "serve", "create", "texture-import", "mesh-import", "mesh-transplant", "replace", "add")
 
 
 def make_parser() -> argparse.ArgumentParser:
@@ -927,6 +956,10 @@ def make_parser() -> argparse.ArgumentParser:
     def add_build(sub: argparse.ArgumentParser) -> None:
         sub.add_argument("--build", choices=("ps3", "switch", "x360"))
 
+    def add_cache(sub: argparse.ArgumentParser, default: str) -> None:
+        sub.add_argument("--cache", metavar="DIR", help=f"keep the opened archives' tables and index files here "
+                                                        f"(default: {default}); the output does not change")
+
     add("info", cmd_info).add_argument("archive")
     sub = add("verify", cmd_verify)
     sub.add_argument("archive")
@@ -934,6 +967,8 @@ def make_parser() -> argparse.ArgumentParser:
     sub = add("list", cmd_list)
     sub.add_argument("archive")
     sub.add_argument("pattern", nargs="?")
+    add_cache(sub, "no cache")
+    sub.add_argument("--force", action="store_true", help="use a cache folder inside a git working tree anyway")
     sub = add("extract", cmd_extract)
     sub.add_argument("archive")
     sub.add_argument("pattern", nargs="?")
@@ -1043,6 +1078,14 @@ def make_parser() -> argparse.ArgumentParser:
     sub.add_argument("--force", action="store_true", help="export inside a git working tree anyway")
     sub.add_argument("--travel", action="store_true",
                      help="add a d3sno_travel node to each animation, moved by its average velocity (W19-5)")
+    add_cache(sub, "OUT_DIR/.d3sno_cache")
+    add_build(sub)
+    sub = add("serve", cmd_serve)
+    sub.epilog = SERVE_NOTE
+    sub.add_argument("game_dir", metavar="GAME_DIR", help="the folder of the .cpk archives and index files")
+    sub.add_argument("--archives", nargs="+", metavar="PATTERN", help="archive base names, e.g. Act1* Common*")
+    add_cache(sub, "no cache")
+    sub.add_argument("--force", action="store_true", help="use a cache folder inside a git working tree anyway")
     add_build(sub)
     sub = add("links", cmd_links)
     sub.epilog = LINKS_NOTE
@@ -1056,6 +1099,7 @@ def make_parser() -> argparse.ArgumentParser:
     sub.add_argument("--unresolved", action="store_true", help="list the links whose target does not resolve")
     sub.add_argument("--archives", nargs="+", metavar="PATTERN", help="archive base names, e.g. Act1* Common*")
     sub.add_argument("--force", action="store_true", help="write inside a git working tree anyway")
+    add_cache(sub, "no cache")
     add_build(sub)
     sub = add("create", cmd_create)
     sub.epilog = CREATE_NOTE

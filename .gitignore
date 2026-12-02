@@ -16,3 +16,6 @@ prefetch_out/
 
 # test_assets build output (generate.py build test_assets/out)
 test_assets/out/
+
+# d3sno caches of opened game folders (game file names: never commit)
+.d3sno_cache/

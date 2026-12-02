@@ -13,6 +13,7 @@ import threading
 import time
 import zlib
 from collections import OrderedDict, deque
+from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping, Sequence
@@ -58,18 +59,30 @@ SWITCH_PRIORITIES = {
 
 
 def fnv1a64(data: bytes) -> int:
+    """FNV-1a 64. ``69`` FO1: four bytes per step, masked once a step (an XOR with a byte and a multiplication
+    give the same value modulo 2**64 whether the bits above are kept or not)."""
     value = 0xCBF29CE484222325
-    for byte in data:
-        value = ((value ^ byte) * 0x100000001B3) & _MASK64
+    prime, mask = 0x100000001B3, _MASK64
+    it = iter(data)
+    for a, b, c, d in zip(it, it, it, it):
+        value = ((((((((value ^ a) * prime) ^ b) * prime) ^ c) * prime) ^ d) * prime) & mask
+    for byte in data[len(data) - len(data) % 4:]:
+        value = ((value ^ byte) * prime) & mask
     return value
 
 
+# ``69`` FO1: A..Z lowered in one call; every other character (non-ASCII too) stays as it is
+_LOWER_ASCII = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
 def _lower_ascii(name: str) -> str:
-    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in name)
+    return name.translate(_LOWER_ASCII)
 
 
+@lru_cache(maxsize=1 << 21)
 def name_hash(name: str) -> int:
-    """FNV-1a 64 of the lower-cased name, ``|locale`` suffix included."""
+    """FNV-1a 64 of the lower-cased name, ``|locale`` suffix included. ``69`` FO1: each name is hashed once per
+    run (cached)."""
     return fnv1a64(_lower_ascii(name).encode("latin-1"))
 
 
@@ -659,20 +672,73 @@ class CpkArchive:
         return SectorData(joined, packets, expected)
 
 
-def read_archive(data: bytes, strict: bool = True) -> CpkArchive:
-    """Parse the tables. With ``strict`` a bad header or width raises FormatError."""
-    h = read_header(data)
-    if strict:
-        problems = header_problems(h) + width_problems(h)
-        if problems:
-            raise FormatError(problems[0], 0x10)
-    if h.start > len(data):
-        raise FormatError(f"sector region 0x{h.start:X} past the end of the file", 0x1C)
-    if h.location_count and h.location_bits == 0:
-        raise FormatError("locations declared with width 0", 0x2C)
-    if h.compressed and h.decomp_sector_count and h.sector_index_bits == 0:
-        raise FormatError("sector index declared with width 0", 0x34)
+def _bit_records(data, bit: int, count: int, widths: tuple) -> list | None:
+    """``69`` FO1: ``count`` MSB-first records of the field ``widths`` from bit ``bit``, as tuples: the values one
+    ``BitReader.read`` per field gives. None when the records run past the end of ``data`` (the caller then reads
+    field by field, which raises the error it always raised)."""
+    total = sum(widths)
+    if not count:
+        return []
+    if not total:
+        return [(0,) * len(widths)] * count
+    end = bit + count * total
+    if (end + 7) >> 3 > len(data):
+        return None
+    shifts = []
+    left = total
+    for width in widths:
+        left -= width
+        shifts.append((left, (1 << width) - 1))
+    span = (total + 7) // 8 + 1
+    from_bytes = int.from_bytes
+    rows = []
+    append = rows.append
+    if len(widths) == 1:
+        mask = shifts[0][1]
+        for p in range(bit, end, total):
+            start = p >> 3
+            chunk = data[start:start + span]
+            append((from_bytes(chunk, "big") >> (len(chunk) * 8 - (p & 7) - total)) & mask)
+        return rows
+    if len(widths) == 4:  # the file table: unrolled
+        (s0, m0), (s1, m1), (s2, m2), (s3, m3) = shifts
+        for p in range(bit, end, total):
+            start = p >> 3
+            chunk = data[start:start + span]
+            value = from_bytes(chunk, "big") >> (len(chunk) * 8 - (p & 7) - total)
+            append((value >> s0 & m0, value >> s1 & m1, value >> s2 & m2, value >> s3 & m3))
+        return rows
+    for p in range(bit, end, total):
+        start = p >> 3
+        chunk = data[start:start + span]
+        value = from_bytes(chunk, "big") >> (len(chunk) * 8 - (p & 7) - total)
+        append(tuple((value >> shift) & mask for shift, mask in shifts))
+    return rows
 
+
+def _read_tables(data, h: CpkHeader):
+    """The file, location and sector tables: (files, locations, sector offsets, sector index, byte position after
+    them). ``69`` FO1: each table in one pass (``_bit_records``); a table that runs past the end is read again
+    field by field (``BitReader``), which raises the same error as before."""
+    bit = h.header_size * 8
+    rows = _bit_records(data, bit, h.file_count, (64, h.size_bits, h.copies_bits, h.first_location_bits))
+    if rows is not None:
+        files = [CpkFile(a, b, c, d) for a, b, c, d in rows]
+        bit = (bit + h.file_count * (64 + h.size_bits + h.copies_bits + h.first_location_bits) + 7) & ~7
+        tables = [(h.location_count, h.location_bits)]
+        if h.compressed:
+            tables += [(h.comp_sector_count, h.location_bits), (h.decomp_sector_count, h.sector_index_bits)]
+        lists = []
+        for count, width in tables:
+            values = _bit_records(data, bit, count, (width,))
+            if values is None:
+                break
+            lists.append([v[0] for v in values] if values and isinstance(values[0], tuple) else values)
+            bit = (bit + count * width + 7) & ~7
+        else:
+            locations = lists[0]
+            sector_offsets, sector_index = (lists[1], lists[2]) if h.compressed else ([], [])
+            return files, locations, sector_offsets, sector_index, bit >> 3
     bits = BitReader(data, h.header_size)
     files = []
     for _ in range(h.file_count):
@@ -691,7 +757,24 @@ def read_archive(data: bytes, strict: bool = True) -> CpkArchive:
         bits.align()
         sector_index = [bits.read(h.sector_index_bits) for _ in range(h.decomp_sector_count)]
         bits.align()
-    pos = bits.bit >> 3
+    return files, locations, sector_offsets, sector_index, bits.bit >> 3
+
+
+def read_archive(data: bytes, strict: bool = True) -> CpkArchive:
+    """Parse the tables. With ``strict`` a bad header or width raises FormatError."""
+    h = read_header(data)
+    if strict:
+        problems = header_problems(h) + width_problems(h)
+        if problems:
+            raise FormatError(problems[0], 0x10)
+    if h.start > len(data):
+        raise FormatError(f"sector region 0x{h.start:X} past the end of the file", 0x1C)
+    if h.location_count and h.location_bits == 0:
+        raise FormatError("locations declared with width 0", 0x2C)
+    if h.compressed and h.decomp_sector_count and h.sector_index_bits == 0:
+        raise FormatError("sector index declared with width 0", 0x34)
+
+    files, locations, sector_offsets, sector_index, pos = _read_tables(data, h)
     view = ByteView(data, h.order)
     view.need(pos, h.file_count * 4, "name offsets")
     name_offsets = list(view.unpack(f"{h.file_count}I", pos, "name offsets"))
