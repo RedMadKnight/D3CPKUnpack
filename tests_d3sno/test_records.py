@@ -15,7 +15,7 @@ BUILDS = ("ps3", "switch")
 
 class Layouts(unittest.TestCase):
     def test_every_record_on_both_builds(self):
-        self.assertEqual(len([k for k in R.layouts() if k[0] != "x360"]), 44)
+        self.assertEqual(len([k for k in R.layouts() if k[0] != "x360"]), 46)  # 70 PA9: particle on both builds
         self.assertEqual(len([k for k in R.layouts() if k[0] == "x360"]), 7)  # stage 8, X3
         self.assertEqual(R.layout("ps3", "actor").size, 432)
         self.assertEqual(R.layout("switch", "conversation_node").size, 136)

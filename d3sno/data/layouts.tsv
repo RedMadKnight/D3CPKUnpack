@@ -624,6 +624,74 @@ nx	condition	0x4c8	4	i32		buff_stacks
 nx	condition	0x4cc	4	i32		partition	
 nx	condition	0x4d0	4	i32		all_smith_recipes	bool
 nx	condition	0x4d4	4	i32		all_jeweller_recipes	bool
+nx	particle	-	704	RECORD SIZE			21142 instances
+nx	particle	0x0	12	file_ref,i32,u32		self_handle,lock_count,header_flags	first 12 bytes: own handle, then two zero words
+nx	particle	0xc	4	i32 enum		kind	record kind (eType): 0 cards, camera-facing cards (16427 Switch files), 1 mesh, draws the linked actor's mesh (4598, every one links an actor); SUPPORTED; 2, 3, 4, 6, 7, 8, 9, 10 rare, UNKNOWN
+nx	particle	0x10	4	u32 flags		flags	bit flags (<anon_enum:PARTICLE_DEF_INFINITE_DURATION_BIT>): bit 0 infinite duration, 7 bottom aligned, 8 stays relative to system, 10 delete particle at its duration end, 12 random launch spin, 25 dynamically lit; SUPPORTED
+nx	particle	0x14	4	i32		duration_s	system duration, stored in ticks (1/60 s); the render view gives seconds and keeps the ticks; SUPPORTED
+nx	particle	0x18	4	i32		outro_s	fade-out after stop, stored in ticks (1/60 s), given in seconds; SUPPORTED
+nx	particle	0x1c	4	i32		prepump_s	time simulated before first show, stored in ticks (1/60 s), given in seconds; INFERRED
+nx	particle	0x20	4	i32 enum		duration_scalar_function	game input that scales the duration (ScalarFunction); 0 none; kept
+nx	particle	0x24	4	f32		duration_scalar_at_zero	duration factor at input 0; kept
+nx	particle	0x28	4	f32		duration_scalar_at_one	duration factor at input 1; kept
+nx	particle	0x2c	4	i32		pad	zero
+nx	particle	0x30	4	f32		jitter_approach_speed	kept, meaning by name only
+nx	particle	0x38	4	file_ref(group 36)		shader_map	shader map of the material; its index name gives the blend (additive, alpha, premultiplied, subtractive, distortion) and soft, lit, alpha test, alpha and colour multipliers; SUPPORTED
+nx	particle	0x3c	16	f32[4]		mat_ambient	material ambient RGBA, kept as stored
+nx	particle	0x4c	16	f32[4]		mat_diffuse	material diffuse RGBA, kept as stored
+nx	particle	0x5c	16	f32[4]		mat_specular	material specular RGBA, kept as stored
+nx	particle	0x6c	16	f32[4]		mat_emissive	material emissive RGBA, kept as stored
+nx	particle	0x7c	4	f32		mat_power	material power, kept as stored
+nx	particle	0x80	4	i32		sort_priority	draw order key; INFERRED
+nx	particle	0x84	8	array_pair(offset u32, size u32) of texture		textures	0 to 7 textures: slot (ShaderTex: 1 diffuse, 19 alpha), texture (group 44) and a 144-byte animation block of 36 words (mode, UV scale, scroll and rotation per tick, flipbook rate, first and last frame); SUPPORTED, word meanings INFERRED
+nx	particle	0x98	4	u32		texture_sort_hash	kept
+nx	particle	0xa0	4	file_ref(group 28)		physics	physics link; rare
+nx	particle	0xa4	4	f32		mass	mass, stored as authored weight / 32.2; rare
+nx	particle	0xa8	4	i32		max_systems	UNKNOWN limit, 0 in most
+nx	particle	0xac	4	f32		clutter_z_offset	kept, meaning by name only
+nx	particle	0xb0	4	f32		foliage_frequency	kept, meaning by name only
+nx	particle	0xb4	4	f32		foliage_damping_ratio	kept, meaning by name only
+nx	particle	0xb8	4	f32		foliage_max_offset_factor	kept, meaning by name only
+nx	particle	0xbc	4	f32		foliage_osc_wind_factor	kept, meaning by name only
+nx	particle	0xc0	4	f32		foliage_prevailing_wind_factor	kept, meaning by name only
+nx	particle	0xc4	4	f32		foliage_explosion_factor	kept, meaning by name only
+nx	particle	0xc8	4	file_ref(group 1)		actor	mesh particles (kind 1): the actor whose mesh is drawn; SUPPORTED
+nx	particle	0xe8	8	pair:curve		emitter_radius	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; emitter radius, world units; INFERRED
+nx	particle	0xf0	8	pair:curve		emitter_height	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; emitter height, world units; INFERRED
+nx	particle	0xf8	8	pair:curve		emitter_box_extents	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; box size (vector), world units; half or full extents UNKNOWN
+nx	particle	0x100	4	i32		emitter_type	emitter shape code: 4, 5, 9, 6, 10, 8, 11, 7 seen; names UNKNOWN; 6, 7, 11 emit from a named part of the owner's mesh (sub-object hash set): SUPPORTED
+nx	particle	0x104	4	u32		emitter_sub_object_hash	hash of the owner's mesh part to emit from, 0 none
+nx	particle	0x108	4	i32		emitter_pad	zero
+nx	particle	0x118	8	pair:curve		system_scale	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; multiplier on all particles, fraction; INFERRED
+nx	particle	0x128	8	pair:curve		system_count	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; particle count, int; with no spawn rate a burst at start; INFERRED (5417 non-infinite files have a count and no spawn rate: SUPPORTED)
+nx	particle	0x138	8	pair:curve		system_alpha	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; opacity multiplier on all particles, fraction; INFERRED
+nx	particle	0x148	8	pair:curve		particle_duration	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; particle lifetime, stored ticks, given in seconds; INFERRED
+nx	particle	0x158	8	pair:curve		initial_scale	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; start size factor, fraction; INFERRED
+nx	particle	0x168	8	pair:curve		initial_source_relative_spread	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; spread cone, radians; INFERRED
+nx	particle	0x178	8	pair:curve		system_spawn_rate	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; particles per tick, given per second (x60); INFERRED
+nx	particle	0x188	8	pair:curve		system_speed_duration_factor	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; stored per tick, given per second (x60); meaning UNKNOWN
+nx	particle	0x198	8	pair:curve		particle_color	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; colour bytes R, G, B and a fourth byte that is not opacity (UNKNOWN), given as 0..1; byte order SUPPORTED
+nx	particle	0x1a8	8	pair:curve		particle_alpha	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; opacity 0..1, fraction; INFERRED
+nx	particle	0x1b8	8	pair:curve		particle_scale	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; card size, world units (full or half width UNKNOWN)
+nx	particle	0x1c8	8	pair:curve		particle_stretch	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; height/width ratio of the card, fraction; INFERRED
+nx	particle	0x1d8	8	pair:curve		angular_position	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; card roll, radians; INFERRED
+nx	particle	0x1e8	8	pair:curve		angular_velocity	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; roll speed, radians per tick, given per second (x60); INFERRED
+nx	particle	0x1f8	8	pair:curve		orientation_axis	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; vector; units UNKNOWN
+nx	particle	0x208	8	pair:curve		motion_cylinder_radial_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; radial speed per tick, given per second (x60); INFERRED
+nx	particle	0x218	8	pair:curve		motion_cylinder_angle_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; angular speed radians per tick, given per second (x60); INFERRED
+nx	particle	0x228	8	pair:curve		motion_cylinder_axis	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; swirl axis vector; INFERRED
+nx	particle	0x238	8	pair:curve		motion_cartesian_pos	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; world-space offset, world units; INFERRED
+nx	particle	0x248	8	pair:curve		motion_cartesian_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; velocity per tick, given per second (x60); INFERRED
+nx	particle	0x258	8	pair:curve		motion_cartesian_acc	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; acceleration per tick squared, given per second squared (x3600); INFERRED
+nx	particle	0x268	8	pair:curve		motion_relative_cartesian_pos	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; offset relative to the system's orientation, world units; INFERRED
+nx	particle	0x278	8	pair:curve		motion_relative_cartesian_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; velocity relative to the system's orientation, per tick, given per second; INFERRED
+nx	particle	0x288	8	array_pair(offset u32, size u32) of extended_curves		ext_curves	0 or 1 record of 12 more curves (ext_initial_source_relative_velocity ... ext_motion_attractor_pos), same form and units by their stored types; INFERRED from the name only
+nx	particle	0x298	8	array_pair(offset u32, size u32) of quad		quads	0 entries or one per texture frame: min x, max x, min y, max y in -1..1, a trimmed card per frame; INFERRED (counts SUPPORTED)
+nx	particle	0x2a0	4	i32 enum		facing	ParticleFacing: billboard, up, static, side of arrow, frisbee, camera-locked XY ...; SUPPORTED
+nx	particle	0x2a4	4	f32		bounding_radius	bounding radius, world units
+nx	particle	0x2a8	4	f32		attached_to_camera_distance_factor	kept, meaning by name only
+nx	particle	0x2ac	8	array_pair(offset u32, size u32) of msg_triggered_event		events	events (sounds, sub-effects) triggered by messages, kept as the generic decoder gives them
+nx	particle	0x2b4	4	i32		event_count	always the number of events; SUPPORTED
 ps3	actor	-	432	RECORD SIZE			8882 instances
 ps3	actor	0x0	12	file_ref,i32,u32		self_handle,lock_count,header_flags	first 12 bytes: own handle, then two zero words
 ps3	actor	0xc	4	u32 flags		flags	bit flags of the actor; bits: 0 scale comes from actor, 1 has random facing, 2 fade when near, 3 never turns, 4 sends creation time, 5 high dynamic shadows deprecaded, 6 load all look textures
@@ -1140,3 +1208,72 @@ ps3	condition	0x238	128	char[128]		game_flag	3 texts of 128 bytes
 ps3	condition	0x2b8	128	char[128]		player_flag	3 texts of 128 bytes
 ps3	condition	0x338	128	char[128]		player_flag	3 texts of 128 bytes
 ps3	condition	0x3b8	128	char[128]		player_flag	3 texts of 128 bytes
+ps3	particle	-	728	RECORD SIZE			12681 instances
+ps3	particle	0x0	12	file_ref,i32,u32		self_handle,lock_count,header_flags	first 12 bytes: own handle, then two zero words
+ps3	particle	0xc	4	i32 enum		kind	record kind (eType): 0 cards, camera-facing cards (16427 Switch files), 1 mesh, draws the linked actor's mesh (4598, every one links an actor); SUPPORTED; 2, 3, 4, 6, 7, 8, 9, 10 rare, UNKNOWN
+ps3	particle	0x10	4	u32 flags		flags	bit flags (<anon_enum:PARTICLE_DEF_INFINITE_DURATION_BIT>): bit 0 infinite duration, 7 bottom aligned, 8 stays relative to system, 10 delete particle at its duration end, 12 random launch spin, 25 dynamically lit; SUPPORTED
+ps3	particle	0x14	4	i32		duration_s	system duration, stored in ticks (1/60 s); the render view gives seconds and keeps the ticks; SUPPORTED
+ps3	particle	0x18	4	i32		outro_s	fade-out after stop, stored in ticks (1/60 s), given in seconds; SUPPORTED
+ps3	particle	0x1c	4	i32		prepump_s	time simulated before first show, stored in ticks (1/60 s), given in seconds; INFERRED
+ps3	particle	0x20	4	i32 enum		duration_scalar_function	game input that scales the duration (ScalarFunction); 0 none; kept
+ps3	particle	0x24	4	f32		duration_scalar_at_zero	duration factor at input 0; kept
+ps3	particle	0x28	4	f32		duration_scalar_at_one	duration factor at input 1; kept
+ps3	particle	0x2c	4	f32		jitter_approach_speed	kept, meaning by name only
+ps3	particle	0x30	4	file_ref(group 36)		shader_map	shader map (an unnamed word of the generic decoder), 0xFFFFFFFF none; maps onto the Switch shader map almost one to one; index names billboard_... and particle_... give the blend; SUPPORTED
+ps3	particle	0x34	36	u32[9]		ps3_material_words	material colour words and floats in an older order; UNKNOWN, kept as stored
+ps3	particle	0x58	4	i32		sort_priority	draw order key; INFERRED
+ps3	particle	0x5c	8	array_pair(offset u32, size u32) of texture		textures	as Switch: slot, texture (group 44), 144-byte animation block of 36 big-endian words; SUPPORTED, word meanings INFERRED
+ps3	particle	0x78	4	file_ref(group 28)		physics	physics link; rare
+ps3	particle	0x7c	4	f32		mass	mass, stored as authored weight / 32.2; rare
+ps3	particle	0x80	4	i32		max_systems	UNKNOWN limit, 0 in most
+ps3	particle	0x84	4	f32		clutter_z_offset	kept, meaning by name only
+ps3	particle	0x88	4	f32		foliage_frequency	kept, meaning by name only
+ps3	particle	0x8c	4	f32		foliage_damping_ratio	kept, meaning by name only
+ps3	particle	0x90	4	f32		foliage_max_offset_factor	kept, meaning by name only
+ps3	particle	0x94	4	f32		foliage_osc_wind_factor	kept, meaning by name only
+ps3	particle	0x98	4	f32		foliage_prevailing_wind_factor	kept, meaning by name only
+ps3	particle	0x9c	4	f32		foliage_explosion_factor	kept, meaning by name only
+ps3	particle	0xa0	4	file_ref(group 1)		actor	mesh particles (kind 1): the actor whose mesh is drawn; SUPPORTED
+ps3	particle	0xa4	4	i32		emitter_type	emitter shape code, as Switch; names UNKNOWN
+ps3	particle	0xa8	40	inline:curve		emitter_radius	one curve in place (header, then the node pair at 0xc8), a curve when its node count is > 0; emitter radius, world units; time axis: system time, read when a particle is spawned; INFERRED
+ps3	particle	0xd0	40	inline:curve		emitter_height	one curve in place (node pair at 0xf0); emitter height, world units; time axis: system time, read when a particle is spawned; INFERRED
+ps3	particle	0xf8	40	inline:curve		emitter_box_extents	one curve in place (node pair at 0x118); box size (vector), world units, half or full UNKNOWN; time axis: system time, read when a particle is spawned
+ps3	particle	0x120	4	u32		emitter_sub_object_hash	hash of the owner's mesh part to emit from, 0 none
+ps3	particle	0x1b0	8	pair:curve		system_scale	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; multiplier on all particles, fraction; INFERRED
+ps3	particle	0x1b8	8	pair:curve		system_count	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; particle count, int; INFERRED
+ps3	particle	0x1c0	8	pair:curve		system_alpha	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; opacity multiplier on all particles, fraction; INFERRED
+ps3	particle	0x1c8	8	pair:curve		particle_duration	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; particle lifetime, stored ticks, given in seconds; INFERRED
+ps3	particle	0x1d0	8	pair:curve		initial_scale	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; start size factor, fraction; INFERRED
+ps3	particle	0x1d8	8	pair:curve		initial_source_relative_spread	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; spread cone, radians; INFERRED
+ps3	particle	0x1e0	8	pair:curve		ext_initial_source_relative_velocity	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; velocity per tick (vector), given per second; an unnamed slot of the generic decoder whose nodes equal the Switch extended curve (517 of 517 files checked); INFERRED from the name only
+ps3	particle	0x1e8	8	pair:curve		ext_initial_world_relative_velocity	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time, read when a particle is spawned; velocity per tick (vector), given per second; unnamed slot = Switch extended curve (187 of 187); INFERRED from the name only
+ps3	particle	0x1f0	8	pair:curve		system_spawn_rate	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; particles per tick, given per second (x60); INFERRED
+ps3	particle	0x1f8	8	pair:curve		ext_system_speed_spawn_rate	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; per tick, given per second; unnamed slot = Switch extended curve (197 of 207); INFERRED from the name only
+ps3	particle	0x200	8	pair:curve		system_speed_duration_factor	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: system time over the system duration; stored per tick, given per second; meaning UNKNOWN
+ps3	particle	0x208	8	pair:curve		particle_color	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; colour word R, G, B, fourth byte (big-endian bytes, the same order as Switch), given as 0..1; fourth byte UNKNOWN; SUPPORTED
+ps3	particle	0x210	8	pair:curve		particle_alpha	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; opacity 0..1, fraction; INFERRED
+ps3	particle	0x218	8	pair:curve		particle_scale	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; card size, world units; INFERRED
+ps3	particle	0x220	8	pair:curve		particle_stretch	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; height/width ratio, fraction; INFERRED
+ps3	particle	0x228	8	pair:curve		angular_position	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; card roll, radians; INFERRED
+ps3	particle	0x230	8	pair:curve		angular_velocity	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; radians per tick, given per second; INFERRED
+ps3	particle	0x238	8	pair:curve		ext_orientation_velocity	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; radians per tick, given per second; unnamed slot = Switch extended curve (207 of 208); INFERRED from the name only
+ps3	particle	0x240	8	pair:curve		ext_orientation_position	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; radians; unnamed slot = Switch extended curve (57 of 58); INFERRED from the name only
+ps3	particle	0x248	8	pair:curve		orientation_axis	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; vector; units UNKNOWN
+ps3	particle	0x250	8	pair:curve		ext_motion_cylinder_radial_pos	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; world units; unnamed slot = Switch extended curve (314 of 314); INFERRED from the name only
+ps3	particle	0x258	8	pair:curve		motion_cylinder_radial_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; per tick, given per second; INFERRED
+ps3	particle	0x260	8	pair:curve		motion_cylinder_angle_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; radians per tick, given per second; INFERRED
+ps3	particle	0x268	8	pair:curve		ext_motion_sphere_radial_pos	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; world units; unnamed slot = Switch extended curve (194 of 194); INFERRED from the name only
+ps3	particle	0x270	8	pair:curve		ext_motion_sphere_radial_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; per tick, given per second; the generic decoder names it pathMotionCylinderAxis, but its nodes are 12 bytes and equal the Switch sphere radial velocity (324 of 324 non-zero curves); PS3 has no cylinder axis curve; INFERRED from the name only
+ps3	particle	0x278	8	pair:curve		motion_cartesian_pos	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; world-space offset, world units; INFERRED
+ps3	particle	0x280	8	pair:curve		motion_cartesian_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; velocity per tick, given per second; INFERRED
+ps3	particle	0x288	8	pair:curve		motion_cartesian_acc	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; acceleration per tick squared, given per second squared (x3600); INFERRED
+ps3	particle	0x290	8	pair:curve		motion_relative_cartesian_pos	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; offset relative to the system, world units; INFERRED
+ps3	particle	0x298	8	pair:curve		motion_relative_cartesian_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; velocity relative to the system, per tick, given per second; INFERRED
+ps3	particle	0x2a0	8	pair:curve		ext_motion_relative_cartesian_acc	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; the generic decoder's ptExtendedPath_Console: one acceleration curve (vector, per tick squared, given per second squared); nodes = Switch extended curve (295 of 296); INFERRED from the name only
+ps3	particle	0x2a8	8	pair:curve		ext_motion_attractor_vel	curve list of 0 or 1 curve (loop, distribution, scalar, nodes of min, max, time); time axis: particle age over its lifetime; per tick, given per second; unnamed slot = Switch extended curve (125 of 125); INFERRED from the name only
+ps3	particle	0x2b0	8	array_pair(offset u32, size u32) of quad		quads	none in PS3 files
+ps3	particle	0x2b8	4	i32 enum		facing	ParticleFacing, as Switch
+ps3	particle	0x2bc	4	f32		bounding_radius	bounding radius, world units
+ps3	particle	0x2c0	4	f32		attached_to_camera_distance_factor	kept, meaning by name only
+ps3	particle	0x2c4	8	array_pair(offset u32, size u32) of msg_triggered_event		events	events triggered by messages, kept as the generic decoder gives them
+ps3	particle	0x2cc	4	i32		event_count	always the number of events (12681 of 12681 files); SUPPORTED

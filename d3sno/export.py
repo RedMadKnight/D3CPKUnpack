@@ -1486,7 +1486,13 @@ class _Run:
         """``55`` W23-7: one file of an effect group, with its coverage (W23-2 to W23-6)."""
         found = effects.decode_full(item.data, item.ext, item.build)
         document = found.json
-        self.emit(item, [(f"data/{item.ext}/{item.handle}.json", lambda: dumps(document), {})])
+        outputs = [(f"data/{item.ext}/{item.handle}.json", lambda: dumps(document), {})]
+        if item.ext == "prt":  # ``70`` PA9: the render view beside the generic JSON
+            from .particle import read_particle
+
+            view = read_particle(item.data, item.build, self.names or None)
+            outputs.append((f"data/particle/{item.handle}.json", lambda: dumps(view), {}))
+        self.emit(item, outputs)
         cov = self.coverage[item.ext]
         counts = cov["leaves"].setdefault(item.build, {"named": 0, "unnamed": 0, "open": 0})
         counts["named"] += found.named
