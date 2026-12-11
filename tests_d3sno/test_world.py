@@ -196,10 +196,56 @@ class Worlds(unittest.TestCase):
             self.assertEqual(read.is_generated, 1)
             generator = read.server.generators[0]
             self.assertEqual(generator.tiles[0], W.Tile(5, 2, 77, 9))
-            self.assertEqual((generator.command_count, generator.commands_raw), (1, b"cmd!"))
+            self.assertEqual(generator.command_count, 1)
+            self.assertEqual(len(generator.commands_raw), 152)
             self.assertTrue(generator.tiles[0].exits & W.EXIT_NORTH)
             self.assertTrue(generator.tiles[0].exits & W.EXIT_EAST)
             self.assertEqual(read.scene_entries, [])
+
+    def test_generator_commands(self):
+        """``71``: commands by name, type and tags; the parents; the generator's own tags."""
+        commands = (("Group", 9, [(0, 0xD000F, 19780)]), ("Add Hub", 3, [(0, 0xF8007, 2), (0, 0xF801A, 15)]),
+                    ("Add Exit", 2, []))
+        for build in BUILDS:
+            read = W.parse_world(B.build_wrl(build, tiles=[(5, 2, 77, 9)], generated=1, commands=commands,
+                                             parents=(-1, 0, 1), generator_tags=[(0, 0xD0002, 240)]))
+            g = read.server.generators[0]
+            self.assertEqual([(c.name, c.kind) for c in g.commands], [("Group", 9), ("Add Hub", 3), ("Add Exit", 2)])
+            self.assertEqual(W.COMMAND_TYPES[g.commands[1].kind], "add_hub")
+            self.assertEqual([(r.tag, r.value) for r in g.commands[1].tags.records], [(0xF8007, 2), (0xF801A, 15)])
+            self.assertEqual(g.commands[2].tags.records, [])
+            self.assertEqual(g.parents, [-1, 0, 1])
+            self.assertEqual([(r.tag, r.value) for r in g.tags.records], [(0xD0002, 240)])
+
+    def test_generator_command_count_must_match(self):
+        with self.assertRaises(FormatError):
+            W.parse_world(B.build_wrl("switch", tiles=[(5, 2, 77, 9)], command_count=2))
+
+    def test_generator_tiles(self):
+        """``71``: a tile's tags, cluster id and custom cells."""
+        custom = (2, 2, 1, 0, 0, [(1, 12, 100, 501, 0, 0, 0, 0, 0), (1, 6, 100, 502, 1, 1, 1, 1, 1)])
+        for build in BUILDS:
+            read = W.parse_world(B.build_wrl(build, tiles=[(5, 2, 77, 9), (3, 2, 78, 1)],
+                                             tile_tags=[(0, 0xF0001, 401)], custom=custom))
+            first, second = read.server.generators[0].tiles
+            self.assertEqual([(r.tag, r.value) for r in first.tags.records], [(0xF0001, 401)])
+            self.assertEqual((first.cluster_id, second.cluster_id), (-1, -1))
+            self.assertEqual((first.custom.kind, first.custom.size_x, first.custom.size_y), (2, 2, 1))
+            self.assertEqual(first.custom.cells[1], W.CustomCell(1, 6, 100, 502, 1, (1, 1, 1, 1)))
+            self.assertEqual(second.custom, W.CustomTile())
+
+    def test_entry_drlg(self):
+        """``71``: the scene entry's DRLG words; tile type, family and creation info past PS3."""
+        for build in BUILDS:
+            entry = W.parse_world(B.build_wrl(build, [[B.scene_entry(build, 5, drlg=True)]])).scene_entries[0]
+            self.assertEqual((entry.drlg["drlg_index"], entry.drlg["scene_chunk"], entry.drlg["on_path_bits"]),
+                             (7, 2, 5))
+            if build == "ps3":
+                self.assertNotIn("creation", entry.drlg)
+            else:
+                self.assertEqual((entry.drlg["tile_type"], entry.drlg["tile_family"]), (12, 3))
+                self.assertEqual(entry.drlg["creation"]["command_type"], 3)
+                self.assertEqual(entry.drlg["creation"]["tile_set"], 100)
 
     def test_neither_scene_lists_nor_generators(self):
         read = W.parse_world(B.build_wrl("switch"))

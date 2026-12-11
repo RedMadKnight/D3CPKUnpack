@@ -1314,7 +1314,7 @@ def build_mrk(build: str, markers=(), circles=(), label=-1, special=(), handle=7
 
 
 def scene_entry(build: str, handle, position=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0, 1.0),
-                group=33, cluster=4) -> bytes:
+                group=33, cluster=4, drlg=False) -> bytes:
     order = order_of(build)
     record = Image(240 if build == "ps3" else 256, order)
     record.put(0, "iI", group, handle)
@@ -1322,12 +1322,23 @@ def scene_entry(build: str, handle, position=(0.0, 0.0, 0.0), rotation=(0.0, 0.0
     record.put(0x18, "3f", *position)
     record.put(0x30, "4i", 1, 2, 3, 4)
     record.put(0x9C if build == "ps3" else 0xAC, "i", cluster)
+    if drlg:
+        record.put(0x6C, "iiI", 7, 2, 5)  # ``71``: DRLG index, scene chunk, on-path bits
+    if drlg and build != "ps3":
+        record.put(0x78, "ii", 12, 3)  # tile type, tile family
+        record.put(0x80, "11i", 1, 4, 6, 3, 0, 1, 0, 0, 1, 0, 100)  # creation info
     return record.done()
 
 
+DEFAULT_COMMANDS = (("Add Hub", 3, [(0, 0xF8007, 2)]),)
+
+
 def build_wrl(build: str, chunks=(), tiles=None, marker_sets=(), generated=0, block_size=None,
-              chunk_count=None) -> bytes:
-    """``chunks`` is a list of lists of scene entry bytes. ``tiles`` is generator tile rows."""
+              chunk_count=None, commands=DEFAULT_COMMANDS, parents=(-1,), generator_tags=(),
+              tile_tags=(), custom=None, command_count=None) -> bytes:
+    """``chunks`` is a list of lists of scene entry bytes. ``tiles`` is generator tile rows.
+    ``commands``: (name, type, tag records); ``custom``: (kind, size x, size y, anchor x, anchor y,
+    cells of 9 ints) for the first tile; ``tile_tags`` go on every tile (``71``)."""
     order = order_of(build)
     fixed = 0x100 if build == "ps3" else 0xC0
     img = Image(0x10 + fixed, order)
@@ -1341,13 +1352,33 @@ def build_wrl(build: str, chunks=(), tiles=None, marker_sets=(), generated=0, bl
     block = Image(size, order)
     if tiles is not None:
         tile_size = 72 if build == "ps3" else 80
-        tile_raw = b"".join(
-            struct.pack(order + "4i", *row).ljust(tile_size, b"\0") for row in tiles
-        )
+        tile_raw = bytearray()
+        for n, row in enumerate(tiles):
+            rec = Image(tile_size, order)
+            rec.put(0, "4i", *row)
+            rec.put(0x44 if build == "ps3" else 0x48, "i", -1)
+            if tile_tags:
+                rec.put(0x10, "II", *img.append(tag_map(list(tile_tags), order)))
+            if custom is not None and n == 0:
+                rec.put(0x20, "5i", *custom[:5])
+                cells = b"".join(struct.pack(order + "9i", *cell) for cell in custom[5])
+                rec.put(0x34, "II", *img.append(cells))
+            tile_raw += rec.done()
         generator = Image(120, order)
-        generator.put(0, "II", *img.append(tile_raw))
-        generator.put(0x40, "i", 1)
-        generator.put(0x44, "II", *img.append(b"cmd!"))
+        generator.put(0, "II", *img.append(bytes(tile_raw)))
+        generator.put(0x40, "i", len(commands) if command_count is None else command_count)
+        command_raw = bytearray()
+        for name, kind, tags in commands:
+            rec = Image(152, order)
+            rec.raw(0, name.encode("latin-1"))
+            rec.put(0x80, "i", kind)
+            if tags:
+                rec.put(0x84, "II", *img.append(tag_map(list(tags), order)))
+            command_raw += rec.done()
+        generator.put(0x44, "II", *img.append(bytes(command_raw)))
+        generator.put(0x58, "II", *img.append(struct.pack(f"{order}{len(parents)}i", *parents)))
+        if generator_tags:
+            generator.put(0x68, "II", *img.append(tag_map(list(generator_tags), order)))
         block.put(0, "II", *img.append(generator.done()))
     lists = bytearray()
     for entries in chunks:

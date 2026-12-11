@@ -399,7 +399,7 @@ def _marker_set_json(data: bytes, build: str) -> dict:
 def _entry_json(entry: world.SceneEntry) -> dict:
     out = {"scene": _link(entry.group, entry.handle), "position": plain(entry.position),
            "rotation": _rotation(entry.rotation), "level_areas": list(entry.level_areas),
-           "cluster_id": entry.cluster_id}
+           "cluster_id": entry.cluster_id, "drlg": plain(entry.drlg)}
     if not _identity(entry.rotation):  # ``44`` W20-4: no shipped file has one
         out["note"] = WORLD_ROTATION_NOTE
     return out

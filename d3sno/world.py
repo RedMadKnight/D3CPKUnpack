@@ -28,6 +28,25 @@ _ENTRY_SIZE = ByBuild({"switch": 256, "ps3": 240})
 _TILE_SIZE = ByBuild({"switch": 80, "ps3": 72})
 _GENERATOR_SIZE = 120
 _LIST_SIZE = 24
+_COMMAND_SIZE = 152
+_COMMAND_NAME = 128
+_CELL_SIZE = 36
+_CLUSTER_AT = ByBuild({"switch": 0x48, "ps3": 0x44})  # a tile's cluster id
+# The scene entry's SceneSpecification starts at 0x24; its DRLG words (``71``): DRLG index, scene chunk,
+# on-path bits (every build), then on Switch and x360 tile type, tile family and the creation info.
+_SPEC_AT = 0x24
+CREATION_FIELDS = (
+    "created_from_drlg", "command_index", "add_order", "command_type", "border", "dead_end", "road",
+    "replacement", "perimeter", "ignore_navmesh", "tile_set",
+)
+# ``71``: the command types, named by the commands that use them (the type has no enum in the data;
+# the names are the most common command names of each type over the Switch worlds).
+COMMAND_TYPES = {
+    0: "add_rooms", 1: "add_entrance", 2: "add_exit", 3: "add_hub", 4: "add_spoke", 9: "group",
+    10: "select", 11: "add_entrance_exit", 12: "test_tiles", 13: "add_custom_tile", 14: "fill_hub",
+    15: "add_perimeter", 16: "add_fields", 18: "add_chokepoint", 19: "substitute_entrance_exit",
+    20: "substitute_random_tile", 21: "label", 22: "add_nubs", 23: "add_perimeter_nubs",
+}
 
 MARKER_TYPES = {
     0: "actor", 1: "light", 3: "camera", 4: "audio_volume", 5: "weather_volume",
@@ -214,14 +233,50 @@ class SceneEntry:
     position: Vector  # the scene's minimum corner
     level_areas: tuple[int, ...]
     cluster_id: int
+    drlg: dict = field(default_factory=dict)  # ``71``: the SceneSpecification's DRLG words
+
+
+@dataclass(frozen=True)
+class CustomCell:
+    """``71``: one cell of a custom (multi-cell) tile."""
+
+    enabled: int
+    tile_type: int
+    tile_set: int
+    scene: int
+    height: int
+    exit_heights: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class CustomTile:
+    """``71``: a tile of several cells (kind 0: none)."""
+
+    kind: int = 0
+    size_x: int = 0
+    size_y: int = 0
+    anchor: tuple[int, int] = (0, 0)
+    cells: tuple[CustomCell, ...] = ()
 
 
 @dataclass(frozen=True)
 class Tile:
-    exits: int
+    exits: int  # the tile type: its exits as EXIT_* bits
     tile_set: int
     scene: int
     weight: int
+    tags: TagMap | None = field(default=None, compare=False)  # ``71``
+    custom: CustomTile = CustomTile()
+    cluster_id: int = -1
+
+
+@dataclass(frozen=True)
+class Command:
+    """``71``: a generator command: its name, type (``COMMAND_TYPES``) and tags."""
+
+    name: str
+    kind: int
+    tags: TagMap
 
 
 @dataclass
@@ -230,6 +285,9 @@ class Generator:
     command_count: int
     commands_raw: bytes
     raw: bytes
+    commands: list[Command] = field(default_factory=list)  # ``71``
+    parents: list[int] = field(default_factory=list)       # each command's parent command, -1 none
+    tags: TagMap | None = None                              # the generator's own tags
 
 
 @dataclass
@@ -279,24 +337,62 @@ def _read_entries(view: ByteView, record: ByteView, build: str, position: int) -
         e = ByteView(raw[i * size:(i + 1) * size], view.order)
         entries.append(SceneEntry(
             e.i32(0), e.u32(4), e.f32s(8, 4), e.f32s(0x18, 3), e.unpack("4i", 0x30),
-            e.i32(cluster_at),
+            e.i32(cluster_at), _entry_drlg(e, build),
         ))
     return entries
+
+
+def _entry_drlg(e: ByteView, build: str) -> dict:
+    at = _SPEC_AT + 0x48
+    out = {"drlg_index": e.i32(at), "scene_chunk": e.i32(at + 4), "on_path_bits": e.u32(at + 8)}
+    if build != "ps3":
+        out["tile_type"] = e.i32(at + 0xC)
+        out["tile_family"] = e.i32(at + 0x10)
+        out["creation"] = dict(zip(CREATION_FIELDS, e.unpack(f"{len(CREATION_FIELDS)}i", at + 0x14)))
+    return out
+
+
+def _read_tile(view: ByteView, at: int, build: str) -> Tile:
+    custom = CustomTile()
+    kind, size_x, size_y, ax, ay = view.unpack("5i", at + 0x20)
+    cells_pair = view.pair(at + 0x34)
+    if cells_pair.size % _CELL_SIZE:
+        raise FormatError(f"custom tile cells of {cells_pair.size} bytes", at + 0x34)
+    cells = tuple(
+        CustomCell(*view.unpack("5i", c), view.unpack("4i", c + 0x14))
+        for c in range(cells_pair.file_offset, cells_pair.file_offset + cells_pair.size, _CELL_SIZE)
+    ) if cells_pair.size else ()
+    if kind or cells:
+        custom = CustomTile(kind, size_x, size_y, (ax, ay), cells)
+    return Tile(*view.unpack("4i", at), read_tag_map(view, view.pair(at + 0x10), "tile", at, type_7=True),
+                custom, view.i32(at + _CLUSTER_AT[build]))
 
 
 def _read_generator(view: ByteView, raw: bytes, build: str, position: int) -> Generator:
     r = ByteView(raw, view.order)
     size = _TILE_SIZE[build]
-    tiles_raw = view.pair_data(r.pair(0), position, "tiles")
+    tiles_pair = r.pair(0)
+    tiles_raw = view.pair_data(tiles_pair, position, "tiles")
     if len(tiles_raw) % size:
         raise FormatError(f"tiles of {len(tiles_raw)} bytes", position)
-    tiles = [
-        Tile(*ByteView(tiles_raw[i:i + size], view.order).unpack("4i", 0))
-        for i in range(0, len(tiles_raw), size)
-    ]
-    return Generator(
-        tiles, r.i32(0x40), view.pair_data(r.pair(0x44), position, "commands"), raw,
-    )
+    tiles = [_read_tile(view, tiles_pair.file_offset + i, build) for i in range(0, len(tiles_raw), size)]
+    count = r.i32(0x40)
+    commands_pair = r.pair(0x44)
+    commands_raw = view.pair_data(commands_pair, position, "commands")
+    if len(commands_raw) % _COMMAND_SIZE or len(commands_raw) // _COMMAND_SIZE != max(count, 0):
+        raise FormatError(f"{count} commands in {len(commands_raw)} bytes", position)
+    commands = []
+    for c in range(commands_pair.file_offset, commands_pair.file_offset + len(commands_raw), _COMMAND_SIZE):
+        name = view.data[c:c + _COMMAND_NAME].split(b"\0", 1)[0].decode("latin-1")
+        commands.append(Command(name, view.i32(c + _COMMAND_NAME),
+                                read_tag_map(view, view.pair(c + 0x84), "command", c, type_7=True)))
+    parents_pair = r.pair(0x58)
+    parents_raw = view.pair_data(parents_pair, position, "parent indices")
+    if len(parents_raw) % 4:
+        raise FormatError(f"parent indices of {len(parents_raw)} bytes", position)
+    parents = list(ByteView(parents_raw, view.order).unpack(f"{len(parents_raw) // 4}i", 0))
+    tags = read_tag_map(view, r.pair(0x68), "generator", position, type_7=True)
+    return Generator(tiles, count, commands_raw, raw, commands, parents, tags)
 
 
 def _read_server(view: ByteView, pair: Pair, build: str, warnings: list[str]) -> ServerBlock:

@@ -546,8 +546,19 @@ def _world_places(data: bytes, build: str) -> dict:
             out[prefix + ("commands_raw",)] = Place("bytes", commands.file_offset, size=commands.size)
             tiles = view.pair(at)
             for t in range(tiles.size // tile_size):
+                ta = tiles.file_offset + t * tile_size
                 for j, name in enumerate(("exits", "tile_set", "scene", "weight")):
-                    out[prefix + ("tiles", t, name)] = Place("num", tiles.file_offset + t * tile_size + 4 * j, "i")
+                    out[prefix + ("tiles", t, name)] = Place("num", ta + 4 * j, "i")
+                _tile_places(view, ta, wrl.build, prefix + ("tiles", t), out)
+            for c in range(commands.size // world._COMMAND_SIZE):  # ``71``
+                ca = commands.file_offset + c * world._COMMAND_SIZE
+                out[prefix + ("commands", c, "name")] = Place("string", ca, size=world._COMMAND_NAME)
+                out[prefix + ("commands", c, "kind")] = Place("num", ca + world._COMMAND_NAME, "i")
+                out[prefix + ("commands", c, "tags")] = Place("tagmap", ca + 0x84)
+            parents = view.pair(at + 0x58)
+            for k in range(parents.size // 4):
+                out[prefix + ("parents", k)] = Place("num", parents.file_offset + 4 * k, "i")
+            out[prefix + ("tags",)] = Place("tagmap", at + 0x68)
         lists = view.pair(base + 0x10)
         flat = 0
         size = world._ENTRY_SIZE[wrl.build]
@@ -579,6 +590,23 @@ def _ext_of(name: str, fallback: str) -> str:
     return found.extension if found else fallback
 
 
+def _tile_places(view: ByteView, ta: int, build: str, prefix: tuple, out: dict) -> None:
+    """``71``: a generator tile's tags, cluster id and custom (multi-cell) part."""
+    out[prefix + ("tags",)] = Place("tagmap", ta + 0x10)
+    out[prefix + ("cluster_id",)] = Place("num", ta + world._CLUSTER_AT[build], "i")
+    for j, name in enumerate(("kind", "size_x", "size_y")):
+        out[prefix + ("custom", name)] = Place("num", ta + 0x20 + 4 * j, "i")
+    for j in range(2):
+        out[prefix + ("custom", "anchor", j)] = Place("num", ta + 0x2C + 4 * j, "i")
+    cells = view.pair(ta + 0x34)
+    for c in range(cells.size // world._CELL_SIZE):
+        ca = cells.file_offset + c * world._CELL_SIZE
+        for j, name in enumerate(("enabled", "tile_type", "tile_set", "scene", "height")):
+            out[prefix + ("custom", "cells", c, name)] = Place("num", ca + 4 * j, "i")
+        for j in range(4):
+            out[prefix + ("custom", "cells", c, "exit_heights", j)] = Place("num", ca + 0x14 + 4 * j, "i")
+
+
 def _entry_places(at: int, build: str, out: dict) -> None:
     """``export._entry_json`` of the scene entry stored at ``at``."""
     out[("scene",)] = Place("link", at + 4, "I", None, group_at=at)
@@ -588,6 +616,15 @@ def _entry_places(at: int, build: str, out: dict) -> None:
     for k in range(4):
         out[("level_areas", k)] = Place("num", at + 0x30 + 4 * k, "i")
     out[("cluster_id",)] = Place("num", at + (0xAC if build != "ps3" else 0x9C), "i")
+    drlg = at + world._SPEC_AT + 0x48  # ``71``
+    out[("drlg", "drlg_index")] = Place("num", drlg, "i")
+    out[("drlg", "scene_chunk")] = Place("num", drlg + 4, "i")
+    out[("drlg", "on_path_bits")] = Place("num", drlg + 8, "I")
+    if build != "ps3":
+        out[("drlg", "tile_type")] = Place("num", drlg + 0xC, "i")
+        out[("drlg", "tile_family")] = Place("num", drlg + 0x10, "i")
+        for j, name in enumerate(world.CREATION_FIELDS):
+            out[("drlg", "creation", name)] = Place("num", drlg + 0x14 + 4 * j, "i")
 
 
 def places(ext: str, data: bytes, build: str, nav: bytes | None = None) -> dict:
