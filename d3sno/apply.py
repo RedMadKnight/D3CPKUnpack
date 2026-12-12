@@ -44,7 +44,10 @@ JSON_KINDS = {"acr": "records", "mon": "records", "mat": "records", "lvl": "reco
               **{ext: "records" for ext in EFFECT_GROUPS}}  # ``55`` W23-8: the effect groups are records
 # stage 37: the views written back by their own importers (``data/<view>/<handle>.json``), as records
 # stage 38: material and surface views (``surface.write_material_view``, ``surface.write_surface``)
-VIEW_IMPORTS = {"lor": "lore", "tut": "tutorial", "obs": "observer", "mat": "material", "srf": "surface"}
+# stage 39: effect group, light, weather and rope views (``effect_group``, ``light``, ``weather``, ``rope``)
+VIEW_IMPORTS = {"lor": "lore", "tut": "tutorial", "obs": "observer", "mat": "material", "srf": "surface",
+                "efg": "effect_group", "lit": "light", "wth": "weather", "rop": "rope"}
+FX_VIEWS = ("efg", "lit", "wth", "rop")
 NEVER_APPLIED = ("manifest.json", "coverage.json")  # W21-2
 CACHE_PREFIX = ".d3sno_cache/"  # ``69`` FO2: the export's cache folder is not part of the export
 # results of a changed entry (W21-7)
@@ -66,6 +69,16 @@ def _changed_paths(old, new, at: str = "") -> list[str]:
             found += _changed_paths(a, b, f"{at}/{i}" if at else str(i))
         return found
     return [] if old == new else [at]
+
+
+def _without_paths(document):
+    """Stage 39: a view without the ``path`` of its links (``{"group", "handle", "path"}``)."""
+    if isinstance(document, dict):
+        link = "group" in document and "handle" in document
+        return {k: _without_paths(v) for k, v in document.items() if not (link and k == "path")}
+    if isinstance(document, list):
+        return [_without_paths(v) for v in document]
+    return document
 
 
 class ApplyRefused(Exception):
@@ -519,6 +532,8 @@ class _Apply:
 
         if entry.get("group") in ("mat", "srf"):
             return self.import_surface_view(item, template, entry, target)
+        if entry.get("group") in FX_VIEWS:
+            return self.import_fx_view(item, template, entry, target)
         try:
             edited = json.loads(target.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError) as exc:
@@ -548,6 +563,34 @@ class _Apply:
                 raise _Refusal("value_out_of_range", f"{key} may not change ({old.get(key)!r} -> {edited.get(key)!r})")
         rows = [{"path": path} for path in _changed_paths(old, edited)]
         return write(edited), [], rows, []
+
+    def import_fx_view(self, item, template: bytes, entry: dict, target: Path):
+        """Stage 39: an effect group, light, weather or rope view, written back as its whole file (``write_*``).
+        A link's ``path`` is for reading: it is not compared and not written."""
+        from . import effect_group, light, rope, weather
+
+        read, write = {"efg": (effect_group.read_effect_group, effect_group.write_effect_group),
+                       "lit": (light.read_light, light.write_light),
+                       "wth": (weather.read_weather, weather.write_weather),
+                       "rop": (rope.read_rope, rope.write_rope)}[entry.get("group")]
+        try:
+            edited = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            raise _Refusal("bad_json", str(exc)) from None
+        old = json.loads(export.dumps(read(template, item.build)))
+        if not isinstance(edited, dict):
+            raise _Refusal("bad_json", "a view is a JSON object")
+        if _without_paths(edited) == old:
+            return template, [], [], []
+        for key in ("format", "build", "handle"):
+            if edited.get(key) != old.get(key):
+                raise _Refusal("value_out_of_range", f"{key} may not change ({old.get(key)!r} -> {edited.get(key)!r})")
+        try:
+            data = write(edited)
+        except FormatError as exc:
+            raise _Refusal("bad_value", str(exc)) from None
+        rows = [{"path": path} for path in _changed_paths(old, _without_paths(edited))]
+        return data, [], rows, []
 
     def import_anim(self, item, template: bytes, entry: dict, target: Path):
         from . import anim_import, json_import

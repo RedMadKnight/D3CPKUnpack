@@ -202,6 +202,17 @@ def dumps(document) -> bytes:
 
 # --- shared JSON forms (W18-8) -------------------------------------------------------------------
 
+FX_VIEWS = ("efg", "lit", "wth", "rop")  # stage 39
+
+
+def _fx_view(ext: str):
+    """Stage 39: the folder and reader of the view of an effect group, light, weather or rope file."""
+    from . import effect_group, light, rope, weather
+
+    return {"efg": ("effect_group", effect_group.read_effect_group), "lit": ("light", light.read_light),
+            "wth": ("weather", weather.read_weather), "rop": ("rope", rope.read_rope)}[ext]
+
+
 def _link(group_id: int, handle) -> dict | None:
     """``{"group": "<ext>", "handle": n}``; a link of value -1 (none) is null."""
     if handle is None or handle in (-1, 0xFFFFFFFF):
@@ -1592,6 +1603,10 @@ class _Run:
 
             observer_view = read_observer(item.data, item.build)
             outputs.append((f"data/observer/{item.handle}.json", lambda: dumps(observer_view), {}))
+        elif item.ext in FX_VIEWS:  # stage 39: the effect group, light, weather and rope views beside the generic JSON
+            folder, read_fx = _fx_view(item.ext)
+            fx_document = read_fx(item.data, item.build, self.names or None)
+            outputs.append((f"data/{folder}/{item.handle}.json", lambda: dumps(fx_document), {}))
         self.emit(item, outputs)
         cov = self.coverage[item.ext]
         counts = cov["leaves"].setdefault(item.build, {"named": 0, "unnamed": 0, "open": 0})
