@@ -36,6 +36,79 @@ expected to possess a lawful copy of the game.
 
 ---
 
+## Supported formats
+
+The goal is full support for every file format of the three console builds: read
+every file, write it back byte for byte, decode its content, edit it with every
+dependent value recomputed, and create new files. The table shows where the
+tools stand today. **V** means implemented and checked on every file of the three
+builds; **X** means not implemented yet. A *view* is a JSON file of one
+type written for people and programs: fields by name, units stated (seconds,
+per-second values, degrees), links by path, and written back to the file by `apply`.
+
+| Column | Meaning |
+|---|---|
+| Read | Every file parses in strict mode, and its fields are named |
+| Write 1:1 | Every file is rebuilt byte for byte from what was read |
+| Decode | The content is understood, not only laid out. Examples: a mesh exported to OBJ or glTF, a texture to PNG, text, formulas, Lua source, named records |
+| Edit | After a change, the dependent values are recomputed. Examples: counts, sizes, bounds, trees, index entries |
+| Create | A new file can be built from source data (an image, a mesh, triangles) or from its JSON alone, with no stored file as a template (`d3sno create`, stage 25) |
+
+**Archives and index files**
+
+| Format | Read | Write 1:1 | Decode | Edit | Create | Notes |
+|---|:-:|:-:|:-:|:-:|:-:|---|
+| `.cpk` archive (v6, v7) | V | V | V | V | V | Add, replace and delete files; build a new archive from a directory |
+| `.cpk` cutscene archive | V | X | V | X | X | Read and extract to `.ogv` (Ogg Theora / Vorbis) |
+| `CoreTOC.dat` (all forms, 6 Xbox 360 TOC files) | V | V | V | V | V | New entries with a free handle |
+| `Prefetch.dat` | V | V | V | V | V | The dependency list of a new file is supplied by the caller |
+| Manifests, sprite tables, descriptor sizes, `.slo` | V | V | V | V | V | |
+
+**SNO files**
+
+| Format | Content | Read | Write 1:1 | Decode | Edit | Create | Notes |
+|---|---|:-:|:-:|:-:|:-:|:-:|---|
+| `.app` | Appearance (mesh) | V | V | V | V | X | OBJ and glTF export with skin and animation; octree and every mesh value recomputed. Import from glTF / GLB / OBJ onto the original mesh: vertices, triangles, UVs, colours and skin weights. Sub-objects, draws and skinning records can be added and removed, and sub-objects moved in from a mesh with the same skeleton. Cloth parts can only be kept or removed whole |
+| `.tex` | Texture | V | V | V | V | V | PNG export and import onto the original texture (every level, face and slice); encoder for all three builds, Xbox 360 tiling included |
+| `.phm` | Collision mesh | V | V | V | V | V | OBJ export; tree, bounds and neighbours built from triangles |
+| `.stl` | String list | V | V | V | V | X | |
+| `.gam` | Game balance tables | V | V | V | V | X | |
+| `.pow` | Power | V | V | V | V | X | Formulas disassembled, evaluated, compiled from text and decompiled; Lua scripts recovered |
+| `.scr`, `.con` | Script, conductor | V | V | V | V | X | Lua source recovered; Lua chunks written and ported to another build |
+| `.ani` | Animation | V | V | V | V | V | Sampling and glTF export; curves encoded from key frames, new permutations |
+| `.can` | Animation codec data (PS3, Xbox 360) | V | V | V | V | X | |
+| `.nav` | Navigation (PS3, Xbox 360) | V | V | V | V | X | |
+| `.scn` | Scene | V | V | V | V | V | Navigation cells and neighbours derived |
+| `.wrl`, `.mrk`, `.lvl` | World, marker set, level area | V | V | V | V | V | Cluster counter and marker list derived; generator commands of generated worlds (stage 32) |
+| `.acr`, `.mon` | Actor, monster | V | V | V | V | V | Actor bounds derived from the appearance |
+| `.qst`, `.cnv`, `.cnl`, `.trs`, `.cnd`, `.rcp`, `.lor`, `.skl`, `.tme` | Gameplay records | V | V | V | V | V | List counts derived. Lore view of `.lor` (stage 37): category, reward, string-list keys of title, signature and body |
+| `.snd`, `.sbk` | Sound, sound bank | V | V | V | V | V | Bank rows derived from the sample files |
+| `.fsb` | FSB5 sample bank | V | V | V | V | V | Headers and sample names; audio is not decoded. New banks from Ogg Vorbis or frames, with seek tables |
+| `.mat` | Material | V | V | V | V | V | New materials; texture links set, added and checked. Material view (stage 38): shader map, colours, texture slots by name with tiling and scroll, the five ground layers, walkable flag, tags by name |
+| `.shd`, `.shm` | Shader, shader map | V | V | V | V | V | Programs replaced from a donor shader; shader map links set and checked. Compiling GPU programs is not planned |
+| `.ui`, `.fnt` | UI layout, font | V | V | V | V | V | Decoded on all three builds; controls can be added, UI keys and font values derived; named JSON export and import, a dialog view with attributes by name and a font view with glyph textures as PNG (stage 36) |
+| `.ans` | Anim set | V | V | V | V | V | Animation tags can be added; exported with every tag and its animation (stage 26) |
+| `.glo` | Globals | V | V | V | X | V | |
+| `.prt` | Particles | V | V | V | V | V | Render view (70): seconds and per-second values, curves with their time axis and unit, RGBA colours, flipbook frames, blend from the shader map |
+| `.phy` | Physics | V | V | V | V | V | Physics view (stage 33): friction, restitution, damping, collision mask, drag, buoyancy, caps; the ragdoll of each appearance (shapes, hulls, constraints) |
+| `.clt` | Cloth settings | V | V | V | V | V | Cloth view (stage 34): stiffness, damping, friction, wind, collision planes |
+| `.trl` | Trail | V | V | V | V | V | Trail view (stage 34): length, emission and fade times, colour and alpha curves, material with textures and scroll |
+| `.xpl` | Explosion | V | V | V | V | V | Explosion view (stage 35): push type, magnitude per tick and per second, radius, duration |
+| `.shk` | Camera shake | V | V | V | V | V | Shake view (stage 35): duration, fade, range, eight key-frame curves with times in ticks and seconds |
+| `.an2` | Anim2D | V | V | V | V | V | Anim2D view (stage 36): frames with texture frame and colour, frame rate |
+| `.tut` | Tutorial tip | V | V | V | V | V | Tutorial view (stage 37): display flags by name, fade and recur times, text keys |
+| `.obs` | Observer (camera) | V | V | V | V | V | Camera view (stage 37): projection, field of view, clip planes, yaw, pitch, distance and offset, follow speeds |
+| `.srf` | Surface | V | V | V | V | V | Surface view (stage 38): surface type, splash, ripple and footstep particles, footstep sound tags |
+| `.efg`, `.lit`, `.mus`, `.ams`, `.aib`, `.ais`, `.adv`, `.qsr`, `.wth`, `.rop`, `.rev`, `.bos`, `.aco`, `.act`, `.enc`, `.scg`, `.flg`, `.ctr`, `.ant`, `.vib`, `.dfn` | Effect groups, lights, music and ambient sound, AI, adventures, weather, ropes, reverb and the rest | V | V | V | V | V | Named JSON only, no view yet (stage 23): every field named from the type information, curves as node lists, enum values, flag bits and links by name, units stated (time in ticks of 1/60 s, speeds per tick, angles in radians). PS3 is an older revision of these formats: fields without a known PS3 place stay as raw words |
+
+**Not done yet:** views for effect groups (`.efg`: their events, attach points and
+the files they start), lights (`.lit`), weather (`.wth`), ropes (`.rop`), music and
+ambient sound (`.mus`, `.ams`) and AI (`.aib`, `.ais`); editing `.glo`; creating
+`.stl`, `.gam`, `.pow`, `.scr`, `.can` and `.nav` files; writing cutscene archives;
+decoding audio; hero and account save files are not read.
+
+---
+
 ## Quickstart
 
 The repository ships self-contained Python files (stdlib only — no external
@@ -234,58 +307,10 @@ each range as an Ogg stream before writing it.
 
 ---
 
-## Supported formats
+## Stages
 
-The goal is full support for every file format of the three console builds: read
-every file, write it back byte for byte, decode its content, edit it with every
-dependent value recomputed, and create new files. The table shows where the
-tools stand today. **V** means implemented and checked on every file of the three
-builds; **X** means not implemented yet.
-
-| Column | Meaning |
-|---|---|
-| Read | Every file parses in strict mode, and its fields are named |
-| Write 1:1 | Every file is rebuilt byte for byte from what was read |
-| Decode | The content is understood, not only laid out. Examples: a mesh exported to OBJ or glTF, a texture to PNG, text, formulas, Lua source, named records |
-| Edit | After a change, the dependent values are recomputed. Examples: counts, sizes, bounds, trees, index entries |
-| Create | A new file can be built from source data, such as an image, a mesh or triangles |
-
-**Archives and index files**
-
-| Format | Read | Write 1:1 | Decode | Edit | Create | Notes |
-|---|:-:|:-:|:-:|:-:|:-:|---|
-| `.cpk` archive (v6, v7) | V | V | V | V | V | Add, replace and delete files; build a new archive from a directory |
-| `.cpk` cutscene archive | V | X | V | X | X | Read and extract to `.ogv` (Ogg Theora / Vorbis) |
-| `CoreTOC.dat` (all forms, 6 Xbox 360 TOC files) | V | V | V | V | V | New entries with a free handle |
-| `Prefetch.dat` | V | V | V | V | V | The dependency list of a new file is supplied by the caller |
-| Manifests, sprite tables, descriptor sizes, `.slo` | V | V | V | V | V | |
-
-**SNO files**
-
-| Format | Content | Read | Write 1:1 | Decode | Edit | Create | Notes |
-|---|---|:-:|:-:|:-:|:-:|:-:|---|
-| `.app` | Appearance (mesh) | V | V | V | V | X | OBJ and glTF export with skin and animation; octree and every mesh value recomputed. Import from glTF / GLB / OBJ onto the original mesh: vertices, triangles, UVs, colours and skin weights. Sub-objects, draws and skinning records can be added and removed, and sub-objects moved in from a mesh with the same skeleton. Cloth parts can only be kept or removed whole |
-| `.tex` | Texture | V | V | V | V | V | PNG export and import onto the original texture (every level, face and slice); encoder for all three builds, Xbox 360 tiling included |
-| `.phm` | Collision mesh | V | V | V | V | V | OBJ export; tree, bounds and neighbours built from triangles |
-| `.stl` | String list | V | V | V | V | X | |
-| `.gam` | Game balance tables | V | V | V | V | X | |
-| `.pow` | Power | V | V | V | V | X | Formulas disassembled, evaluated, compiled from text and decompiled; Lua scripts recovered |
-| `.scr`, `.con` | Script, conductor | V | V | V | V | X | Lua source recovered; Lua chunks written and ported to another build |
-| `.ani` | Animation | V | V | V | V | V | Sampling and glTF export; curves encoded from key frames, new permutations |
-| `.can` | Animation codec data (PS3, Xbox 360) | V | V | V | V | X | |
-| `.nav` | Navigation (PS3, Xbox 360) | V | V | V | V | X | |
-| `.scn` | Scene | V | V | V | V | X | Navigation cells and neighbours derived |
-| `.wrl`, `.mrk`, `.lvl` | World, marker set, level area | V | V | V | V | X | Cluster counter and marker list derived |
-| `.acr`, `.mon` | Actor, monster | V | V | V | V | X | Actor bounds derived from the appearance |
-| `.qst`, `.cnv`, `.cnl`, `.trs`, `.cnd`, `.rcp`, `.lor`, `.skl`, `.tme` | Gameplay records | V | V | V | V | X | List counts derived |
-| `.snd`, `.sbk` | Sound, sound bank | V | V | V | V | X | Bank rows derived from the sample files |
-| `.fsb` | FSB5 sample bank | V | V | V | V | V | Headers and sample names; audio is not decoded. New banks from Ogg Vorbis or frames, with seek tables |
-| `.mat` | Material | V | V | V | V | V | New materials; texture links set, added and checked |
-| `.shd`, `.shm` | Shader, shader map | V | V | V | V | X | Programs replaced from a donor shader; shader map links set and checked. Compiling GPU programs is not planned |
-| `.ui`, `.fnt` | UI layout, font | V | V | V | V | X | Decoded on all three builds; controls can be added, UI keys and font values derived; named JSON export and import, a dialog view with attributes by name and a font view with glyph textures as PNG (stage 36) |
-| `.ans` | Anim set | V | V | V | V | X | Animation tags can be added |
-| `.glo` | Globals | V | V | V | X | X | |
-| `.prt`, `.efg`, `.lit`, `.mus`, `.ams`, `.aib`, `.ais`, `.adv`, `.qsr`, `.xpl`, `.wth`, `.trl`, `.rop`, `.clt`, `.shk`, `.srf`, `.obs`, `.phy`, `.rev`, `.tut`, `.bos`, `.aco`, `.act`, `.enc`, `.an2`, `.scg`, `.flg`, `.ctr`, `.ant`, `.vib`, `.dfn` | Other SNO types: particles, effect groups, lights, music and ambient sound, AI, adventures, explosions, weather, trails, ropes, cloth, camera shakes, observers, physics, reverb and the rest | V | V | V | V | X | Exported as named JSON and imported back (stage 23): every field named from the type information, curves as node lists, enum values, flag bits and links by name, units stated (time in ticks of 1/60 s, speeds per tick, angles in radians). PS3 is an older revision of these formats: fields without a known PS3 place stay as raw words. Particle files also get a render view, data/particle/<handle>.json: seconds and per-second values, curves with their time axis and unit, RGBA colours as 0..1, the texture animation words and flipbook frame range, and the blend read from the shader map name (70) |
+What each stage added, in order (the tables are under
+[Supported formats](#supported-formats)).
 
 **Status:** every file of the three builds is read and written back byte for byte.
 Decoding, editing with recomputed values and creating new files are done for the
