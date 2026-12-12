@@ -55,7 +55,7 @@ SELECT_GROUPS = ("acr", "ans", "app", "ani", "mat", "tex")  # ``64`` ES1: the de
 # meshes before the animations that need them).
 # ``55`` W23-7: the 31 effect groups follow, part of the default selection
 # ``63`` AK1: ``ans`` is an export group (it was read only)
-EXPORT_GROUPS = ("tex", "app", "ani", "acr", "ans", "mon", "mat", "scn", "wrl", "lvl", "mrk", "phm", "stl") + effects.GROUPS
+EXPORT_GROUPS = ("tex", "app", "ani", "acr", "ans", "mon", "mat", "scn", "wrl", "lvl", "mrk", "phm", "stl", "lor") + effects.GROUPS
 REASONS = ("parse_error", "not_decoded", "missing_dependency", "filtered", "unsupported_build",
            "duplicate_differs") + effects.FINDINGS  # ``55`` W23-2 to W23-5: findings on exported files
 OPEN = "open"
@@ -1235,6 +1235,8 @@ class _Run:
                 self.export_item(item, self.json_job(json_jobs[ext]))
         for item in self.items_of("stl"):
             self.export_item(item, self.job_strings)
+        for item in self.items_of("lor"):  # stage 37
+            self.export_item(item, self.job_lore)
         for ext in effects.GROUPS:  # ``55`` W23-7
             for item in self.items_of(ext):
                 self.export_item(item, self.job_effect)
@@ -1515,6 +1517,19 @@ class _Run:
         self.emit(item, [(f"data/text/{locale}/{item.handle}.json", lambda: dumps(document), {"locale": locale})])
         return True
 
+    def name_of(self, group: int, handle: int) -> str | None:
+        return self.names.get((group & 0xFFFFFFFF, handle & 0xFFFFFFFF)) if self.names else None
+
+    def job_lore(self, item: _Item):
+        """Stage 37: the lore view, ``data/lore/<handle>.json`` (with the text keys when the names are known)."""
+        from .lore import read_lore
+        from .skills import parse_lore
+
+        conversation = parse_lore(item.data, item.build).conversation
+        document = read_lore(item.data, item.build, self.name_of(59, item.handle), self.name_of(12, conversation))
+        self.emit(item, [(f"data/lore/{item.handle}.json", lambda: dumps(document), {})])
+        return True
+
     def job_effect(self, item: _Item):
         """``55`` W23-7: one file of an effect group, with its coverage (W23-2 to W23-6)."""
         found = effects.decode_full(item.data, item.ext, item.build)
@@ -1552,6 +1567,16 @@ class _Run:
 
             shake_view = read_shake(item.data, item.build)
             outputs.append((f"data/shake/{item.handle}.json", lambda: dumps(shake_view), {}))
+        elif item.ext == "tut":  # stage 37: the tutorial view beside the generic JSON
+            from .tutorial import read_tutorial
+
+            tutorial_view = read_tutorial(item.data, item.build, self.name_of(63, item.handle))
+            outputs.append((f"data/tutorial/{item.handle}.json", lambda: dumps(tutorial_view), {}))
+        elif item.ext == "obs":  # stage 37: the camera view beside the generic JSON
+            from .observer import read_observer
+
+            observer_view = read_observer(item.data, item.build)
+            outputs.append((f"data/observer/{item.handle}.json", lambda: dumps(observer_view), {}))
         self.emit(item, outputs)
         cov = self.coverage[item.ext]
         counts = cov["leaves"].setdefault(item.build, {"named": 0, "unnamed": 0, "open": 0})

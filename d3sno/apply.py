@@ -42,6 +42,8 @@ KINDS = ("meshes", "textures", "text", "records", "world", "collision", "anims")
 JSON_KINDS = {"acr": "records", "mon": "records", "mat": "records", "lvl": "records", "scn": "world",
               "wrl": "world", "mrk": "world", "phm": "collision",
               **{ext: "records" for ext in EFFECT_GROUPS}}  # ``55`` W23-8: the effect groups are records
+# stage 37: the views written back by their own importers (``data/<view>/<handle>.json``), as records
+VIEW_IMPORTS = {"lor": "lore", "tut": "tutorial", "obs": "observer"}
 NEVER_APPLIED = ("manifest.json", "coverage.json")  # W21-2
 CACHE_PREFIX = ".d3sno_cache/"  # ``69`` FO2: the export's cache folder is not part of the export
 # results of a changed entry (W21-7)
@@ -73,6 +75,8 @@ def kind_of(entry: dict) -> str | None:
         return "text"
     if group in JSON_KINDS and path == f"data/{group}/{entry.get('handle')}.json":  # W22-11
         return JSON_KINDS[group]
+    if group in VIEW_IMPORTS and path == f"data/{VIEW_IMPORTS[group]}/{entry.get('handle')}.json":  # stage 37
+        return "records"
     if group == "ani" and path.startswith("anims/") and path.endswith(".glb"):
         return "anims"
     return None
@@ -466,6 +470,8 @@ class _Apply:
 
         ext = entry.get("group")
         build = self.run.build
+        if ext in VIEW_IMPORTS and entry.get("path") == f"data/{VIEW_IMPORTS[ext]}/{entry.get('handle')}.json":
+            return self.import_view(item, template, entry, target)
         if ext not in sno_layout.covered_types(item.build or build):
             raise _Refusal("not_importable", f"no tree layout for {item.build} .{ext} (W22-6)")
         try:
@@ -487,6 +493,24 @@ class _Apply:
             if not also:  # ``50`` AA4
                 raise _Refusal("no_copy_matches", "the scene's .nav changes, but no stored copy equals its template")
         return result.data, list(result.warnings), result.changes, also
+
+    def import_view(self, item, template: bytes, entry: dict, target: Path):
+        """Stage 37: an edited lore, tutorial or camera view written back onto its file."""
+        from .lore import import_lore
+        from .observer import import_observer
+        from .tutorial import import_tutorial
+        from .view_import import ViewRefused
+
+        try:
+            edited = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            raise _Refusal("bad_json", str(exc)) from None
+        importer = {"lor": import_lore, "tut": import_tutorial, "obs": import_observer}[entry.get("group")]
+        try:
+            data, changes = importer(template, edited, item.build)
+        except ViewRefused as exc:
+            raise _Refusal("bad_value", str(exc)) from None
+        return data, [], [{"path": c["path"]} for c in changes], []
 
     def import_anim(self, item, template: bytes, entry: dict, target: Path):
         from . import anim_import, json_import
