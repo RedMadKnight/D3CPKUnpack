@@ -1551,6 +1551,22 @@ class _Run:
         self.emit(item, [(f"data/lore/{item.handle}.json", lambda: dumps(document), {})])
         return True
 
+    def sound_view_output(self, item: _Item):
+        """Stage 40: ``data/music``, ``data/ambient`` or ``data/reverb`` (links with their paths when the names
+        are known)."""
+        from .ambient import read_ambient
+        from .music import read_music
+        from .reverb import read_reverb
+
+        names = self.names or None
+        if item.ext == "mus":
+            folder, view = "music", read_music(item.data, item.build, names)
+        elif item.ext == "ams":
+            folder, view = "ambient", read_ambient(item.data, item.build, names)
+        else:
+            folder, view = "reverb", read_reverb(item.data, item.build)
+        return f"data/{folder}/{item.handle}.json", lambda: dumps(view), {}
+
     def job_effect(self, item: _Item):
         """``55`` W23-7: one file of an effect group, with its coverage (W23-2 to W23-6)."""
         found = effects.decode_full(item.data, item.ext, item.build)
@@ -1607,6 +1623,8 @@ class _Run:
             folder, read_fx = _fx_view(item.ext)
             fx_document = read_fx(item.data, item.build, self.names or None)
             outputs.append((f"data/{folder}/{item.handle}.json", lambda: dumps(fx_document), {}))
+        elif item.ext in ("mus", "ams", "rev"):  # stage 40: the sound views beside the generic JSON
+            outputs.append(self.sound_view_output(item))
         self.emit(item, outputs)
         cov = self.coverage[item.ext]
         counts = cov["leaves"].setdefault(item.build, {"named": 0, "unnamed": 0, "open": 0})

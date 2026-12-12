@@ -45,9 +45,13 @@ JSON_KINDS = {"acr": "records", "mon": "records", "mat": "records", "lvl": "reco
 # stage 37: the views written back by their own importers (``data/<view>/<handle>.json``), as records
 # stage 38: material and surface views (``surface.write_material_view``, ``surface.write_surface``)
 # stage 39: effect group, light, weather and rope views (``effect_group``, ``light``, ``weather``, ``rope``)
+# stage 40: music, ambient sound and reverb views (``music.write_music``, ``ambient.write_ambient``,
+# ``reverb.write_reverb``)
 VIEW_IMPORTS = {"lor": "lore", "tut": "tutorial", "obs": "observer", "mat": "material", "srf": "surface",
-                "efg": "effect_group", "lit": "light", "wth": "weather", "rop": "rope"}
+                "efg": "effect_group", "lit": "light", "wth": "weather", "rop": "rope",
+                "mus": "music", "ams": "ambient", "rev": "reverb"}
 FX_VIEWS = ("efg", "lit", "wth", "rop")
+SOUND_VIEWS = ("mus", "ams", "rev")
 NEVER_APPLIED = ("manifest.json", "coverage.json")  # W21-2
 CACHE_PREFIX = ".d3sno_cache/"  # ``69`` FO2: the export's cache folder is not part of the export
 # results of a changed entry (W21-7)
@@ -534,6 +538,8 @@ class _Apply:
             return self.import_surface_view(item, template, entry, target)
         if entry.get("group") in FX_VIEWS:
             return self.import_fx_view(item, template, entry, target)
+        if entry.get("group") in SOUND_VIEWS:
+            return self.import_sound_view(item, template, entry, target)
         try:
             edited = json.loads(target.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError) as exc:
@@ -590,6 +596,33 @@ class _Apply:
         except FormatError as exc:
             raise _Refusal("bad_value", str(exc)) from None
         rows = [{"path": path} for path in _changed_paths(old, _without_paths(edited))]
+        return data, [], rows, []
+
+    def import_sound_view(self, item, template: bytes, entry: dict, target: Path):
+        """Stage 40: a music, ambient sound or reverb view, written back as its whole file."""
+        from . import ambient, music, reverb
+
+        names = self.run.names or None
+        read, write = {"mus": (lambda d, b: music.read_music(d, b, names), music.write_music),
+                       "ams": (lambda d, b: ambient.read_ambient(d, b, names), ambient.write_ambient),
+                       "rev": (reverb.read_reverb, reverb.write_reverb)}[entry.get("group")]
+        try:
+            edited = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            raise _Refusal("bad_json", str(exc)) from None
+        old = json.loads(export.dumps(read(template, item.build)))
+        if edited == old:
+            return template, [], [], []
+        if not isinstance(edited, dict):
+            raise _Refusal("bad_value", "the view is not a JSON object")
+        for key in ("format", "build", "handle"):
+            if edited.get(key) != old.get(key):
+                raise _Refusal("value_out_of_range", f"{key} may not change ({old.get(key)!r} -> {edited.get(key)!r})")
+        try:
+            data = write(edited)
+        except (FormatError, KeyError, TypeError, ValueError, AttributeError, struct.error, OverflowError) as exc:
+            raise _Refusal("bad_value", f"{type(exc).__name__}: {exc}") from None
+        rows = [{"path": path} for path in _changed_paths(old, edited)]
         return data, [], rows, []
 
     def import_anim(self, item, template: bytes, entry: dict, target: Path):
