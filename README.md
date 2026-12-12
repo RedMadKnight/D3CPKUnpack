@@ -378,6 +378,20 @@ material with shader map, blend tokens, colours and textures with their scroll a
 record (280 bytes) has 40-byte curves and a 72-byte material. `write_cloth_definition` and `write_trail`
 build each file back from its view (with `apply` importing the generic `data/clt` and `data/trl` JSON as
 before).
+Stage 35 reads explosions and camera shakes on all three builds. Each `.xpl` file (the push an event gives
+the physics objects around it: radial, along the parent's direction or along a world direction, with
+its magnitude per tick and per second, radius and scale ranges, duration in ticks and seconds, chance
+and melee bit) is written to `data/explosion/<handle>.json`; the PS3 file is 76 bytes, without the last
+padding word. Each `.shk` file (duration, fade-out, range and eight key-frame curves: position
+amplitude and frequency, roll, pitch and yaw amplitude and frequency) is written to
+`data/shake/<handle>.json`, with node times as a fraction of the duration, in ticks and in seconds, and
+angles in degrees beside radians; a PS3 curve header is 40 bytes, without the pointer slot.
+`d3sno.explosion.write_explosion` and `d3sno.shake.write_shake` build the file back from either view
+(only the stored values are read; per-second values, seconds and degrees are for reading); the node
+arrays follow the record at 8-byte boundaries (4 on PS3), and equal arrays of one node type are stored
+once. Every `.xpl` and `.shk` file of the three builds (553 and 350 Switch, 503 and 390 Xbox 360, 375
+and 312 PS3) comes back byte for byte from its view written as JSON text. The generic
+`data/xpl/<handle>.json` and `data/shk/<handle>.json` are applied by `apply` as before.
 
 ---
 

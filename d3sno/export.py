@@ -1519,6 +1519,16 @@ class _Run:
 
             trail_view = read_trail(item.data, item.build, self.names or None)
             outputs.append((f"data/trail/{item.handle}.json", lambda: dumps(trail_view), {}))
+        elif item.ext == "xpl":  # the explosion view beside the generic JSON
+            from .explosion import read_explosion
+
+            explosion_view = read_explosion(item.data, item.build)
+            outputs.append((f"data/explosion/{item.handle}.json", lambda: dumps(explosion_view), {}))
+        elif item.ext == "shk":  # the shake view beside the generic JSON
+            from .shake import read_shake
+
+            shake_view = read_shake(item.data, item.build)
+            outputs.append((f"data/shake/{item.handle}.json", lambda: dumps(shake_view), {}))
         self.emit(item, outputs)
         cov = self.coverage[item.ext]
         counts = cov["leaves"].setdefault(item.build, {"named": 0, "unnamed": 0, "open": 0})
