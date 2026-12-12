@@ -1286,7 +1286,8 @@ class _Run:
 
         self.emit(item, [(f"meshes/{item.handle}.glb",
                           lambda: _mesh_glb(app, item.handle, self.lightmap, self.uv2_rows, self.stage_modes), {}),
-                         (f"data/app/{item.handle}.json", lambda: dumps(app_json(app)), {})])  # ``67`` AP2
+                         (f"data/app/{item.handle}.json", lambda: dumps(app_json(app)), {})]  # ``67`` AP2
+                  + self.ragdoll_outputs(item))
         missing = [h for h in wanted if h not in self.tex_handles]
         if missing:
             self.note(item, "missing_dependency", True, None, needs=[_link(44, h) for h in missing])
@@ -1297,6 +1298,17 @@ class _Run:
             self.note(item, UNWEIGHTED, True, "render vertices whose compact influence bytes are all 0 get joint 0 "
                       "with weight 1", sub_objects=unweighted, vertices=sum(len(u["vertices"]) for u in unweighted))
         return True
+
+    def ragdoll_outputs(self, item: _Item) -> list:
+        """Stage 33: ``data/ragdoll/<handle>.json`` for an appearance with collision shapes or constraints."""
+        from .ragdoll import has_ragdoll, read_ragdoll
+
+        try:
+            view = read_ragdoll(item.data, item.build)
+        except FormatError as exc:  # the mesh is still exported; only its ragdoll view is left out
+            self.note(item, "parse_error", True, f"ragdoll: {exc}")
+            return []
+        return [(f"data/ragdoll/{item.handle}.json", lambda: dumps(view), {})] if has_ragdoll(view) else []
 
     def shader_names(self, shader_map: int):
         """``44`` W20-1: the shader names of every use of a shader map (None for a shader without a
@@ -1492,6 +1504,11 @@ class _Run:
 
             view = read_particle(item.data, item.build, self.names or None)
             outputs.append((f"data/particle/{item.handle}.json", lambda: dumps(view), {}))
+        elif item.ext == "phy":  # stage 33: the physics view beside the generic JSON
+            from .physics import read_physics
+
+            physics_view = read_physics(item.data, item.build)
+            outputs.append((f"data/physics/{item.handle}.json", lambda: dumps(physics_view), {}))
         self.emit(item, outputs)
         cov = self.coverage[item.ext]
         counts = cov["leaves"].setdefault(item.build, {"named": 0, "unnamed": 0, "open": 0})
