@@ -43,13 +43,29 @@ JSON_KINDS = {"acr": "records", "mon": "records", "mat": "records", "lvl": "reco
               "wrl": "world", "mrk": "world", "phm": "collision",
               **{ext: "records" for ext in EFFECT_GROUPS}}  # ``55`` W23-8: the effect groups are records
 # stage 37: the views written back by their own importers (``data/<view>/<handle>.json``), as records
-VIEW_IMPORTS = {"lor": "lore", "tut": "tutorial", "obs": "observer"}
+# stage 38: material and surface views (``surface.write_material_view``, ``surface.write_surface``)
+VIEW_IMPORTS = {"lor": "lore", "tut": "tutorial", "obs": "observer", "mat": "material", "srf": "surface"}
 NEVER_APPLIED = ("manifest.json", "coverage.json")  # W21-2
 CACHE_PREFIX = ".d3sno_cache/"  # ``69`` FO2: the export's cache folder is not part of the export
 # results of a changed entry (W21-7)
 RESULTS = ("applied", "no_effect", "not_importable", "filtered", "refused")
 FIELDS_LISTED = 200  # W22-11
 MESH_OPTIONS = {"flip_v": False, "lightmap_v_scale": None, "missing": "keep", "skin": "refuse", "low_poly": True}
+
+
+def _changed_paths(old, new, at: str = "") -> list[str]:
+    """Stage 38: the paths (``a/b/0``) where two JSON documents differ."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        found = []
+        for key in sorted(set(old) | set(new)):
+            found += _changed_paths(old.get(key), new.get(key), f"{at}/{key}" if at else str(key))
+        return found
+    if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+        found = []
+        for i, (a, b) in enumerate(zip(old, new)):
+            found += _changed_paths(a, b, f"{at}/{i}" if at else str(i))
+        return found
+    return [] if old == new else [at]
 
 
 class ApplyRefused(Exception):
@@ -501,6 +517,8 @@ class _Apply:
         from .tutorial import import_tutorial
         from .view_import import ViewRefused
 
+        if entry.get("group") in ("mat", "srf"):
+            return self.import_surface_view(item, template, entry, target)
         try:
             edited = json.loads(target.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError) as exc:
@@ -511,6 +529,25 @@ class _Apply:
         except ViewRefused as exc:
             raise _Refusal("bad_value", str(exc)) from None
         return data, [], [{"path": c["path"]} for c in changes], []
+
+    def import_surface_view(self, item, template: bytes, entry: dict, target: Path):
+        """Stage 38: a material or surface view, written back as its whole file (``surface.write_*``)."""
+        from . import surface
+
+        read, write = {"mat": (surface.read_material_view, surface.write_material_view),
+                       "srf": (surface.read_surface, surface.write_surface)}[entry.get("group")]
+        try:
+            edited = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            raise _Refusal("bad_json", str(exc)) from None
+        old = json.loads(export.dumps(read(template, item.build)))
+        if edited == old:
+            return template, [], [], []
+        for key in ("format", "build", "handle"):
+            if edited.get(key) != old.get(key):
+                raise _Refusal("value_out_of_range", f"{key} may not change ({old.get(key)!r} -> {edited.get(key)!r})")
+        rows = [{"path": path} for path in _changed_paths(old, edited)]
+        return write(edited), [], rows, []
 
     def import_anim(self, item, template: bytes, entry: dict, target: Path):
         from . import anim_import, json_import

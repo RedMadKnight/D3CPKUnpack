@@ -28,10 +28,10 @@ ACR_A, ACR_B, APP_A, APP_B, ANS_A, ANS_P, ANI_1, ANI_2, MAT_A = 6001, 6002, 6101
 TEX_1, TEX_2, TEX_B, MISSING_ANI = 6501, 6502, 6503, 6399
 O = "<"
 # the appearance builder gives the per-look material the handle 900 (B's appearance links it too)
-# ``67`` AP2: an appearance's mesh comes with ``data/app/<h>.json``
+# ``67`` AP2: an appearance's mesh comes with ``data/app/<h>.json``; stage 38: a material with ``data/material/<h>.json``
 A_FILES = {"data/acr/6001.json", "meshes/6101.glb", "data/app/6101.json", "data/ans/6201.json", "data/ans/6202.json", "anims/6301.glb",
-           "anims/6302.glb", "data/mat/900.json", "textures/6501.png", "textures/6502.png"}
-B_FILES = {"data/acr/6002.json", "meshes/6102.glb", "data/app/6102.json", "textures/6503.png", "data/mat/900.json", "textures/6501.png",
+           "anims/6302.glb", "data/mat/900.json", "data/material/900.json", "textures/6501.png", "textures/6502.png"}
+B_FILES = {"data/acr/6002.json", "meshes/6102.glb", "data/app/6102.json", "textures/6503.png", "data/mat/900.json", "data/material/900.json", "textures/6501.png",
            "textures/6502.png"}
 
 
@@ -135,7 +135,7 @@ class Walk(Base):
 
     def test_named_file_outside_the_groups(self):
         self.ok(["sno:mat:900"], groups="tex")
-        self.assertEqual(self.written(), {"data/mat/900.json", "textures/6501.png", "textures/6502.png"})
+        self.assertEqual(self.written(), {"data/mat/900.json", "data/material/900.json", "textures/6501.png", "textures/6502.png"})
 
     def test_unresolved(self):
         result = self.ok(["acr:A"])
@@ -190,7 +190,7 @@ class Walk(Base):
             with self.subTest(name=name):
                 out = self.root / f"forms_{name.replace(':', '_')}"
                 self.ok([name], out=out, groups="mat")
-                self.assertEqual(self.written(out), {"data/mat/900.json"})
+                self.assertEqual(self.written(out), {"data/mat/900.json", "data/material/900.json"})
 
     def test_refused_names(self):
         for name, words in (("No_Such_File", "no file"), ("A", "names 2 files"), ("sno:acr:9999", "no file")):

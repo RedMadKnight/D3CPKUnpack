@@ -1225,7 +1225,7 @@ class _Run:
                      "mrk": lambda d, b, i: _marker_set_json(d, b), "phm": lambda d, b, i: _collision_json(d, b)}
         for ext in ("acr", "ans", "mon", "mat"):  # ``63`` AK1
             for item in self.items_of(ext):
-                self.export_item(item, self.json_job(json_jobs[ext]))
+                self.export_item(item, self.job_material if ext == "mat" else self.json_job(json_jobs[ext]))
         for item in self.items_of("scn"):
             self.export_item(item, self.job_scene)
         for item in self.items_of("wrl"):
@@ -1268,6 +1268,16 @@ class _Run:
             self.emit(item, [(f"data/{item.ext}/{item.handle}.json", lambda: dumps(document), {})])
             return True
         return job
+
+    def job_material(self, item: _Item):
+        """Stage 38: the generic ``data/mat/<handle>.json`` and the material view ``data/material/<handle>.json``."""
+        from .surface import read_material_view
+
+        document = _material_json(item.data, item.build)
+        view = read_material_view(item.data, item.build)
+        self.emit(item, [(f"data/mat/{item.handle}.json", lambda: dumps(document), {}),
+                         (f"data/material/{item.handle}.json", lambda: dumps(view), {})])
+        return True
 
     def job_texture(self, item: _Item):
         tex = texture.parse_texture(item.data, item.build)
@@ -1547,6 +1557,11 @@ class _Run:
 
             physics_view = read_physics(item.data, item.build)
             outputs.append((f"data/physics/{item.handle}.json", lambda: dumps(physics_view), {}))
+        elif item.ext == "srf":  # stage 38: the surface view beside the generic JSON
+            from .surface import read_surface
+
+            surface_view = read_surface(item.data, item.build)
+            outputs.append((f"data/surface/{item.handle}.json", lambda: dumps(surface_view), {}))
         elif item.ext == "clt":  # stage 34: the cloth-settings view beside the generic JSON
             from .cloth_def import read_cloth_definition
 
