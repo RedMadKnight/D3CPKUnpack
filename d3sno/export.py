@@ -38,6 +38,7 @@ from . import hardpoints, open_cache, parts_looks
 from .power import TagMap, TagRecord
 from .sno import group_by_extension, group_by_id, parse_header
 from .transform import quat_normalise
+from .record_view import VIEWS as STAGE41_VIEWS  # stage 41: the views of these groups
 
 __all__ = [
     "COVERAGE_FORMAT", "COVERAGE_FORMAT_VERSION", "EXIT_OK", "EXIT_REFUSED", "EXIT_STOPPED", "EXPORT_GROUPS", "ExportResult",
@@ -1625,6 +1626,12 @@ class _Run:
             outputs.append((f"data/{folder}/{item.handle}.json", lambda: dumps(fx_document), {}))
         elif item.ext in ("mus", "ams", "rev"):  # stage 40: the sound views beside the generic JSON
             outputs.append(self.sound_view_output(item))
+        elif item.ext in STAGE41_VIEWS:  # stage 41: AI, adventure, encounter and act views beside the generic JSON
+            from .record_view import view_of
+
+            folder, read_view, _ = view_of(item.ext)
+            view41 = read_view(item.data, item.build, self.names or None)
+            outputs.append((f"data/{folder}/{item.handle}.json", lambda: dumps(view41), {}))
         self.emit(item, outputs)
         cov = self.coverage[item.ext]
         counts = cov["leaves"].setdefault(item.build, {"named": 0, "unnamed": 0, "open": 0})

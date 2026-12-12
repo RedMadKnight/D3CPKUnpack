@@ -27,6 +27,7 @@ from . import __version__
 from . import appearance, export, texture
 from .binary import FormatError
 from .effects import GROUPS as EFFECT_GROUPS
+from .record_view import VIEWS as STAGE41_VIEWS
 
 __all__ = [
     "ApplyResult", "EXIT_OK", "EXIT_REFUSED", "EXIT_STOPPED", "KINDS", "REPORT_FORMAT", "REPORT_FORMAT_VERSION",
@@ -47,9 +48,11 @@ JSON_KINDS = {"acr": "records", "mon": "records", "mat": "records", "lvl": "reco
 # stage 39: effect group, light, weather and rope views (``effect_group``, ``light``, ``weather``, ``rope``)
 # stage 40: music, ambient sound and reverb views (``music.write_music``, ``ambient.write_ambient``,
 # ``reverb.write_reverb``)
+# stage 41: AI, adventure, encounter and act views (``record_view.VIEWS``), written back from the view alone
 VIEW_IMPORTS = {"lor": "lore", "tut": "tutorial", "obs": "observer", "mat": "material", "srf": "surface",
                 "efg": "effect_group", "lit": "light", "wth": "weather", "rop": "rope",
-                "mus": "music", "ams": "ambient", "rev": "reverb"}
+                "mus": "music", "ams": "ambient", "rev": "reverb",
+                **{ext: row[0] for ext, row in STAGE41_VIEWS.items()}}
 FX_VIEWS = ("efg", "lit", "wth", "rop")
 SOUND_VIEWS = ("mus", "ams", "rev")
 NEVER_APPLIED = ("manifest.json", "coverage.json")  # W21-2
@@ -534,7 +537,7 @@ class _Apply:
         from .tutorial import import_tutorial
         from .view_import import ViewRefused
 
-        if entry.get("group") in ("mat", "srf"):
+        if entry.get("group") in ("mat", "srf", *STAGE41_VIEWS):
             return self.import_surface_view(item, template, entry, target)
         if entry.get("group") in FX_VIEWS:
             return self.import_fx_view(item, template, entry, target)
@@ -552,11 +555,21 @@ class _Apply:
         return data, [], [{"path": c["path"]} for c in changes], []
 
     def import_surface_view(self, item, template: bytes, entry: dict, target: Path):
-        """Stage 38: a material or surface view, written back as its whole file (``surface.write_*``)."""
+        """Stage 38: a material or surface view, written back as its whole file (``surface.write_*``); stage 41: the
+        views of ``record_view.VIEWS`` the same way (read with the index names, as the export wrote them)."""
         from . import surface
+        from .record_view import view_of
 
-        read, write = {"mat": (surface.read_material_view, surface.write_material_view),
-                       "srf": (surface.read_surface, surface.write_surface)}[entry.get("group")]
+        group = entry.get("group")
+        if group in STAGE41_VIEWS:
+            _, read_view, write = view_of(group)
+            names = self.run.names or None
+
+            def read(data, build):
+                return read_view(data, build, names)
+        else:
+            read, write = {"mat": (surface.read_material_view, surface.write_material_view),
+                           "srf": (surface.read_surface, surface.write_surface)}[group]
         try:
             edited = json.loads(target.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError) as exc:
