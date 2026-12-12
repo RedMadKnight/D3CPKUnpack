@@ -363,8 +363,13 @@ class SwitchFormFont(unittest.TestCase):
 class FontImages(unittest.TestCase):
     PIXELS = bytes((x * 5 + y * 11) & 0xFF for y in range(64) for x in range(32))
 
-    def test_ps3_rows(self):
-        self.assertEqual(W.font_image_bytes(self.PIXELS, 32, 64, "ps3"), self.PIXELS)
+    def test_ps3_morton(self):
+        # stage 36: PS3 font images are in Morton order (x and y bits interleaved, x first; y alone above 32)
+        blob = W.font_image_bytes(self.PIXELS, 32, 64, "ps3")
+        self.assertEqual(len(blob), 32 * 64)
+        for (x, y), at in {(1, 0): 1, (0, 1): 2, (1, 1): 3, (2, 0): 4, (31, 31): 1023, (0, 32): 1024}.items():
+            self.assertEqual(blob[at], self.PIXELS[y * 32 + x])
+        self.assertEqual(W.font_image_pixels(blob, 32, 64, "ps3"), self.PIXELS)
         with self.assertRaises(FormatError):
             W.font_image_pixels(self.PIXELS[:-1], 32, 64, "ps3")
 

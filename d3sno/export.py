@@ -1239,6 +1239,27 @@ class _Run:
             for item in self.items_of(ext):
                 self.export_item(item, self.job_effect)
 
+    def ui_view_outputs(self, item: _Item) -> list:
+        """Stage 36: ``data/dialog/<handle>.json`` for a UI dialog, ``data/font/<handle>.json`` and each glyph texture
+        as ``textures/font/<handle>_<index>.png`` for a font, ``data/anim2d/<handle>.json`` for an Anim2D file. A
+        view that does not read leaves the generic JSON in place."""
+        from .ui_view import font_atlas_png, read_anim2d, read_dialog, read_font
+
+        try:
+            if item.ext == "ui":
+                view = read_dialog(item.data, item.build)
+                return [(f"data/dialog/{item.handle}.json", lambda: dumps(view), {})]
+            if item.ext == "an2":
+                view = read_anim2d(item.data, item.build)
+                return [(f"data/anim2d/{item.handle}.json", lambda: dumps(view), {})]
+            view = read_font(item.data, item.build)
+            atlases = font_atlas_png(item.data, None, item.build)
+        except FormatError as exc:
+            self.note(item, "parse_error", True, f"view: {exc}")
+            return []
+        return [(f"data/font/{item.handle}.json", lambda: dumps(view), {})] + [
+            (f"textures/font/{item.handle}_{index}.png", lambda png=png: png, {}) for index, png in enumerate(atlases)]
+
     def json_job(self, make):
         def job(item: _Item):
             document = make(item.data, item.build, item)
@@ -1504,6 +1525,8 @@ class _Run:
 
             view = read_particle(item.data, item.build, self.names or None)
             outputs.append((f"data/particle/{item.handle}.json", lambda: dumps(view), {}))
+        elif item.ext in ("ui", "fnt", "an2"):  # stage 36: the views beside the generic JSON
+            outputs += self.ui_view_outputs(item)
         elif item.ext == "phy":  # stage 33: the physics view beside the generic JSON
             from .physics import read_physics
 

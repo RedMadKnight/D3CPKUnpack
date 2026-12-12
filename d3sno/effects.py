@@ -44,7 +44,7 @@ ENUM_TABLE = "f58_enums.tsv"
 OWN_HANDLE = "tHeader.snoHandle"  # ``57`` AG2: the top record's own handle, not changed by the import
 GROUPS = ("prt", "efg", "lit", "mus", "ams", "aib", "ais", "adv", "qsr", "xpl", "dfn", "wth", "trl", "rop", "clt",
           "shk", "srf", "obs", "phy", "rev", "tut", "bos", "aco", "act", "enc", "an2", "scg", "flg", "ctr", "ant",
-          "vib")
+          "vib", "ui", "fnt")  # stage 36: UI dialogs and fonts, with views beside (``ui_view``)
 FINDINGS = ("layout_conflict", "curve_count_differs", "link_unresolved")
 FLOATS = frozenset({"FLOAT", "ANGLE", "VELOCITY", "IMPULSE", "ACCEL", "MASS", "ANGULARVELOCITY"})
 NODES = "ptArrayNodes"
@@ -1125,7 +1125,8 @@ def encode(template: bytes, ext: str, build: str | None, edited: dict) -> bytes:
 
 # ``60`` §1, W25-3: the builds and types whose stored files always point equal blocks (same bytes, same element
 # type) at one block. x360 is taken as Switch (Q1033); PS3 ``prt`` has exceptions and is not pooled (Q1032).
-_POOLED = frozenset(GROUPS) | {"acr", "mon", "mat", "lvl", "qst", "cnv", "glo", "mrk"}
+# Stage 36: ``ui`` and ``fnt`` share only some blocks (``ui_write`` V18-2, V19-1), so they are not pooled.
+_POOLED = (frozenset(GROUPS) - {"ui", "fnt"}) | {"acr", "mon", "mat", "lvl", "qst", "cnv", "glo", "mrk"}
 ALWAYS_SHARED = {"switch": _POOLED, "x360": _POOLED, "ps3": _POOLED - {"mrk", "prt"}}
 TOP_KEYS = ("header", "build", "group", "record", SHARED)
 CURVE_KEYS = ("loop", "distribution", "scalar", "nodes", "stored_count")

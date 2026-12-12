@@ -15,7 +15,7 @@ from the 16-byte x360 glyph (W15-B10). Reading and writing share one field table
 - W15-B10: ``parse_font(data, build)`` / ``write_font(font, build)``. Deferred blocks (W11-3):
   group 0 every point size's glyph table, group 1 every texture's image then frames; both unaligned
   (blobs, alignment 1). ``custom_data_offset`` is the body offset where the deferred blocks start.
-  Image helpers: ``font_image_bytes`` / ``font_image_pixels`` for ps3 (rows), switch (W14-10
+  Image helpers: ``font_image_bytes`` / ``font_image_pixels`` for ps3 (Morton order, stage 36), switch (W14-10
   container, one 2D level, pixel format code 1) and x360 (tiled, pitch max(width, 32)).
 - W15-B11: ``derive_glyph``, ``line_break_glyph``, ``derive_font_values`` and
   ``font_derived_problems`` (used by ``ui_font.font_problems``).
@@ -1029,6 +1029,13 @@ def font_image_size(width: int, height: int, build: str) -> int:
     raise FormatError(f"unknown build {build!r}")
 
 
+def _ps3_offsets(width: int, height: int) -> list[int]:
+    """Stage 36: a PS3 font image is in Morton (Z) order, like a PS3 swizzled texture; read as rows, 15,000 to
+    160,000 set pixels of each shipped font fall outside every glyph frame, in Morton order none do."""
+    xs, ys, _ = T._morton_tables(width, height, 1)
+    return [xs[x] | ys[y] for y in range(height) for x in range(width)]
+
+
 def _x360_offsets(width: int, height: int) -> list[int]:
     pitch = x360_font_pitch(width)
     return [XT.tiled_element(x, y, pitch, 1) for y in range(height) for x in range(width)]
@@ -1050,13 +1057,16 @@ def _switch_offsets(blob: bytes, width: int, height: int) -> tuple[list[int], by
 
 def font_image_bytes(pixels: bytes, width: int, height: int, build: str) -> bytes:
     """W15-B10: the stored image of ``width`` x ``height`` one-byte pixels (rows in order):
-    ps3 the rows; switch the W14-10 container (one 2D level, pixel format code 1); x360 the pixels
+    ps3 the pixels in Morton order (stage 36); switch the W14-10 container (one 2D level, pixel format code 1); x360 the pixels
     at their tiled addresses (pitch ``x360_font_pitch``), zero elsewhere."""
     pixels = bytes(pixels)
     if len(pixels) != width * height:
         raise FormatError(f"{len(pixels)} pixels for {width} x {height}")
     if build == "ps3":
-        return pixels
+        out = bytearray(len(pixels))
+        for value, at in zip(pixels, _ps3_offsets(width, height)):
+            out[at] = value
+        return bytes(out)
     if build == "switch":
         return TW.switch_payload(FONT_TEXTURE_FORMAT, width, height, 1, {(0, 0): pixels})
     if build == "x360":
@@ -1073,8 +1083,8 @@ def font_image_pixels(blob: bytes, width: int, height: int, build: str) -> bytes
     if build == "ps3":
         if len(blob) != width * height:
             raise FormatError(f"image of {len(blob)} bytes for {width} x {height}")
-        return blob
-    if build == "switch":
+        offsets, image = _ps3_offsets(width, height), blob
+    elif build == "switch":
         offsets, image = _switch_offsets(blob, width, height)
     elif build == "x360":
         offsets, image = _x360_offsets(width, height), blob
