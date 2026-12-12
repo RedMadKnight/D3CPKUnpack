@@ -1509,6 +1509,16 @@ class _Run:
 
             physics_view = read_physics(item.data, item.build)
             outputs.append((f"data/physics/{item.handle}.json", lambda: dumps(physics_view), {}))
+        elif item.ext == "clt":  # stage 34: the cloth-settings view beside the generic JSON
+            from .cloth_def import read_cloth_definition
+
+            cloth_view = read_cloth_definition(item.data, item.build)
+            outputs.append((f"data/cloth_def/{item.handle}.json", lambda: dumps(cloth_view), {}))
+        elif item.ext == "trl":  # stage 34: the trail render view beside the generic JSON
+            from .trail import read_trail
+
+            trail_view = read_trail(item.data, item.build, self.names or None)
+            outputs.append((f"data/trail/{item.handle}.json", lambda: dumps(trail_view), {}))
         self.emit(item, outputs)
         cov = self.coverage[item.ext]
         counts = cov["leaves"].setdefault(item.build, {"named": 0, "unnamed": 0, "open": 0})
