@@ -5343,7 +5343,6 @@ x360	glo	GlobalDefinition	tBannerParams.arActorRibbons	344	8	ARRAY:SNO				1	352	
 switch	glo	GlobalDefinition	tBannerParams.arEpicBannerDescriptions	360	8	ARRAY:EpicBannerDescription					368	type information
 x360	glo	GlobalDefinition	tBannerParams.arEpicBannerDescriptions	360	8	ARRAY:EpicBannerDescription					368	type information
 switch	glo	GlobalDefinition	tBannerParams.nLastAllocatedRewardId	384	4	INT						type information
-x360	glo	GlobalDefinition	tBannerParams.nLastAllocatedRewardId	384	4	INT						type information
 switch	glo	GlobalDefinition	hSavepointWaypointButtonNormal	392	4	INT						type information
 x360	glo	GlobalDefinition	hSavepointWaypointButtonNormal	384	4	INT						type information
 switch	glo	GlobalDefinition	hSavepointWaypointButtonMouseOver	396	4	INT						type information
@@ -5391,9 +5390,7 @@ x360	glo	GlobalDefinition	tAssetLists[5].arEntries	600	8	ARRAY:AssetListEntry			
 switch	glo	GlobalDefinition	tAssetLists[6].arEntries	640	8	ARRAY:AssetListEntry					648	type information
 x360	glo	GlobalDefinition	tAssetLists[6].arEntries	616	8	ARRAY:AssetListEntry					624	type information
 switch	glo	GlobalDefinition	tAssetLists[7].arEntries	656	8	ARRAY:AssetListEntry					664	type information
-x360	glo	GlobalDefinition	tAssetLists[7].arEntries	632	8	ARRAY:AssetListEntry					640	type information
 switch	glo	GlobalDefinition	tAssetLists[8].arEntries	672	8	ARRAY:AssetListEntry					680	type information
-x360	glo	GlobalDefinition	tAssetLists[8].arEntries	648	8	ARRAY:AssetListEntry					656	type information
 switch	glo	GlobalDefinition	flControllerDeadZone	724	4	FLOAT						type information
 x360	glo	GlobalDefinition	flControllerDeadZone	668	4	FLOAT						type information
 switch	glo	GlobalDefinition	flControllerMoveFacingZone	728	4	FLOAT						type information
@@ -5834,19 +5831,12 @@ x360	glo	GlobalServerData	arLegendaryChanceMultiplier[8]	544	4	FLOAT						type i
 switch	glo	GlobalServerData	arLegendaryChanceMultiplier[9]	548	4	FLOAT						type information
 x360	glo	GlobalServerData	arLegendaryChanceMultiplier[9]	548	4	FLOAT						type information
 switch	glo	GlobalServerData	arLegendaryChanceMultiplier[10]	552	4	FLOAT						type information
-x360	glo	GlobalServerData	arLegendaryChanceMultiplier[10]	552	4	FLOAT						type information
 switch	glo	GlobalServerData	arLegendaryChanceMultiplier[11]	556	4	FLOAT						type information
-x360	glo	GlobalServerData	arLegendaryChanceMultiplier[11]	556	4	FLOAT						type information
 switch	glo	GlobalServerData	arLegendaryChanceMultiplier[12]	560	4	FLOAT						type information
-x360	glo	GlobalServerData	arLegendaryChanceMultiplier[12]	560	4	FLOAT						type information
 switch	glo	GlobalServerData	arLegendaryChanceMultiplier[13]	564	4	FLOAT						type information
-x360	glo	GlobalServerData	arLegendaryChanceMultiplier[13]	564	4	FLOAT						type information
 switch	glo	GlobalServerData	arLegendaryChanceMultiplier[14]	568	4	FLOAT						type information
-x360	glo	GlobalServerData	arLegendaryChanceMultiplier[14]	568	4	FLOAT						type information
 switch	glo	GlobalServerData	arLegendaryChanceMultiplier[15]	572	4	FLOAT						type information
-x360	glo	GlobalServerData	arLegendaryChanceMultiplier[15]	572	4	FLOAT						type information
 switch	glo	GlobalServerData	arLegendaryChanceMultiplier[16]	576	4	FLOAT						type information
-x360	glo	GlobalServerData	arLegendaryChanceMultiplier[16]	576	4	FLOAT						type information
 switch	glo	GlobalServerData	flHirelingTargetedItemChance	580	4	FLOAT						type information
 x360	glo	GlobalServerData	flHirelingTargetedItemChance	552	4	FLOAT						type information
 switch	glo	GlobalServerData	flHirelingTargetedInactiveChance	584	4	FLOAT						type information

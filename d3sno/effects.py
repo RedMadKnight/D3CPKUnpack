@@ -34,7 +34,7 @@ from .sno import group_by_id, parse_header
 
 __all__ = ["GROUPS", "Leaf", "Decoded", "leaf_table", "decode", "decode_full", "encode", "encode_result",
            "schema", "enum_names", "FINDINGS", "types", "shared_list", "create", "create_result", "add_new",
-           "NewFile", "ALWAYS_SHARED"]
+           "NewFile", "ALWAYS_SHARED", "derive_globals"]
 
 # ``57``: the corrected tables replace ``f56_*`` and ``f55_*``; ``58``: ``f58_*`` (59 types) replace ``f57_*``;
 # ``61`` AI3: ``f61_layouts.tsv`` replaces ``f58_layouts.tsv`` (the enums stay); ``62`` AJ2: ``f62_layouts.tsv``
@@ -44,8 +44,8 @@ ENUM_TABLE = "f58_enums.tsv"
 OWN_HANDLE = "tHeader.snoHandle"  # ``57`` AG2: the top record's own handle, not changed by the import
 GROUPS = ("prt", "efg", "lit", "mus", "ams", "aib", "ais", "adv", "qsr", "xpl", "dfn", "wth", "trl", "rop", "clt",
           "shk", "srf", "obs", "phy", "rev", "tut", "bos", "aco", "act", "enc", "an2", "scg", "flg", "ctr", "ant",
-          "vib", "ui", "fnt", "tme")  # stage 36: UI dialogs and fonts, with views beside (``ui_view``); stage 42: timed
-# events (with the view of ``level_area``)
+          "vib", "ui", "fnt", "tme", "glo")  # stage 36: UI dialogs and fonts, with views beside (``ui_view``); stage
+# 42: timed events (with the view of ``level_area``); stage 43: globals, edited with ``derive_globals``
 FINDINGS = ("layout_conflict", "curve_count_differs", "link_unresolved")
 FLOATS = frozenset({"FLOAT", "ANGLE", "VELOCITY", "IMPULSE", "ACCEL", "MASS", "ANGULARVELOCITY"})
 NODES = "ptArrayNodes"
@@ -1065,6 +1065,54 @@ def _sharer_counts(enc: _Enc, record: L.Record, table: str | None, seen: set) ->
                 _sharer_counts(enc, element, pair.element, seen)
 
 
+# --- stage 43: the derived values of ``.glo`` ------------------------------------------------------------------
+
+# (element record, offset of the name, size of the name): the word at 0 is ``hash33_ci`` of the name. Every actor
+# group and script variable of the three builds holds it (Switch 1,102 and 1, Xbox 360 743 and 1, PS3 424 and 1).
+GLOBAL_HASHED = (("ActorGroup", 4, 64), ("GlobalScriptVariable", 4, 32))
+# An asset-list entry's word at 4 (``nIndex``) is its place in the list (Switch 3,506 and Xbox 360 1,946 entries).
+GLOBAL_INDEXED = ("AssetListEntry", 4)
+
+
+def derive_globals(tree: L.SnoTree) -> int:
+    """Stage 43: set the derived values of a ``.glo`` tree: each actor group's and script variable's name hash,
+    each asset-list entry's index. Returns the number of words that changed."""
+    from .sno import hash33_ci
+
+    order = build_order(tree.build)
+    changed = 0
+
+    def put(record: L.Record, at: int, value: int) -> None:
+        nonlocal changed
+        if fstruct.unpack_from(order + "I", record.raw, at)[0] != value:
+            fstruct.pack_into(order + "I", record.raw, at, value)
+            changed += 1
+
+    hashed = {name: (at, size) for name, at, size in GLOBAL_HASHED}
+    seen: set = set()
+    for _, _, slot, value in L.iter_pairs(tree):
+        if value is None or value.block is None or value.block.elements is None or id(value.block) in seen:
+            continue
+        seen.add(id(value.block))
+        element = slot.field.element
+        for index, record in enumerate(value.block.elements):
+            if element in hashed:
+                at, size = hashed[element]
+                put(record, 0, hash33_ci(bytes(record.raw[at:at + size]).split(b"\0")[0]))
+            elif element == GLOBAL_INDEXED[0]:
+                put(record, GLOBAL_INDEXED[1], index & 0xFFFFFFFF)
+    return changed
+
+
+_GLOBAL_DERIVED = {"arActorGroups": "uHash", "arScriptGlobalVars": "uHash", "arEntries": "nIndex"}
+
+
+def _globals_derived(ext: str, path) -> bool:
+    """Stage 43: a leaf of a ``.glo`` JSON that ``derive_globals`` sets (a name hash, an asset-list index)."""
+    return (ext == "glo" and len(path) >= 3 and isinstance(path[-2], int)
+            and _GLOBAL_DERIVED.get(str(path[-3]).rpartition(".")[2]) == path[-1])
+
+
 def encode_result(template: bytes, ext: str, build: str | None, edited: dict, known=None):
     """W23-8: (new bytes, changed rows, warnings). Raises ``json_import.Refused`` (``refusals`` holds every
     refusal) when any leaf is refused; nothing is written then."""
@@ -1095,6 +1143,8 @@ def encode_result(template: bytes, ext: str, build: str | None, edited: dict, kn
     data = None
     if not enc.refusals and enc.resized:
         _sharer_counts(enc, tree.top, _top_table_record(build, ext), set())
+    if not enc.refusals and ext == "glo":  # stage 43
+        derive_globals(tree)
     if not enc.refusals:
         try:
             data = L.write_tree(tree, derive=True)
@@ -1109,6 +1159,9 @@ def encode_result(template: bytes, ext: str, build: str | None, edited: dict, kn
                     enc.refusals.append(Refused(path, "derived_field", "not in the written file's export"))
                     continue
                 if not _close(found, value):
+                    if _globals_derived(ext, path):  # stage 43: set from the name or the place in the list
+                        enc.warnings.append(f"derived: {_path_text(path)} is {json.dumps(found)}")
+                        continue
                     enc.refusals.append(Refused(path, "value_out_of_range", f"reads back as {json.dumps(found)}"))
     if enc.refusals:
         error = enc.refusals[0]
@@ -1473,6 +1526,8 @@ def create_result(document: dict, ext: str, build: str | None = None, *, pool: b
     across = []
     if not enc.refusals:
         across = _apply_shared(filler, tree, table, record_json, document.get(SHARED))
+    if not enc.refusals and ext == "glo":  # stage 43
+        derive_globals(tree)
     if not enc.refusals and pool and ext in ALWAYS_SHARED[build]:
         _Pooler(tree).run(tree.top, L.BODY)
     data = None
@@ -1494,6 +1549,9 @@ def create_result(document: dict, ext: str, build: str | None = None, *, pool: b
                     enc.refusals.append(_refused(path, "derived_field", "not in the written file's export"))
                     continue
                 if _close(found, value):
+                    continue
+                if _globals_derived(ext, path):  # stage 43: set from the name or the place in the list
+                    warnings.append(f"derived: {_path_text(path)} is {json.dumps(found)}")
                     continue
                 record, offset = enc.placed.get(path, (None, None))
                 if record is not None and any(link.count_offset == offset for link in

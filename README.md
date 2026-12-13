@@ -88,7 +88,7 @@ per-second values, degrees), links by path, and written back to the file by `app
 | `.shd`, `.shm` | Shader, shader map | V | V | V | V | V | Programs replaced from a donor shader; shader map links set and checked. Compiling GPU programs is not planned |
 | `.ui`, `.fnt` | UI layout, font | V | V | V | V | V | Decoded on all three builds; controls can be added, UI keys and font values derived; named JSON export and import, a dialog view with attributes by name and a font view with glyph textures as PNG (stage 36) |
 | `.ans` | Anim set | V | V | V | V | V | Animation tags can be added; exported with every tag and its animation (stage 26) |
-| `.glo` | Globals | V | V | V | X | V | |
+| `.glo` | Globals | V | V | V | V | V | Named JSON, exported and applied (stage 43); name hashes of actor groups and script variables and asset-list indices derived |
 | `.prt` | Particles | V | V | V | V | V | Render view (70): seconds and per-second values, curves with their time axis and unit, RGBA colours, flipbook frames, blend from the shader map |
 | `.phy` | Physics | V | V | V | V | V | Physics view (stage 33): friction, restitution, damping, collision mask, drag, buoyancy, caps; the ragdoll of each appearance (shapes, hulls, constraints) |
 | `.clt` | Cloth settings | V | V | V | V | V | Cloth view (stage 34): stiffness, damping, friction, wind, collision planes |
@@ -111,7 +111,7 @@ per-second values, degrees), links by path, and written back to the file by `app
 | `.act`, `.qsr`, `.aco` | Act, quest range, accolade | V | V | V | V | V | Act view (stage 41): quests in order, waypoints with world, level area, buttons, quest range and map place, start locations; quest-range view: start and end quest steps; accolade view: icon |
 | `.scg`, `.flg`, `.ctr`, `.ant`, `.vib`, `.dfn` | Scene groups, flag sets, control schemes, anim trees, vibrations and dungeon finders | V | V | V | V | V | Named JSON only, no view yet (stage 23): every field named from the type information, curves as node lists, enum values, flag bits and links by name, units stated (time in ticks of 1/60 s, speeds per tick, angles in radians). PS3 is an older revision of these formats: fields without a known PS3 place stay as raw words |
 
-**Not done yet:** names for the AI condition, target and cool-down numbers; editing `.glo`; creating
+**Not done yet:** names for the AI condition, target and cool-down numbers; names for the PS3 `.glo` fields; creating
 `.stl`, `.gam`, `.pow`, `.scr`, `.can` and `.nav` files; writing cutscene archives;
 decoding audio; hero and account save files are not read.
 
@@ -520,6 +520,21 @@ condition. `apply` writes an edited view back as its whole file (`write_level_ar
 the count words follow the lists, and equal blocks are pointed at once, as in every stored file. Every file
 of these types (Switch 709 `.lvl` and 71 `.tme`, Xbox 360 463 and 27, PS3 260 and 9) reads as a view, and the
 view written as JSON text builds its stored bytes.
+
+Stage 43 edits globals: the `.glo` file is exported to `data/glo/<handle>.json` (every field named from the
+type information) and `apply` writes an edited JSON back. Its derived values are set when the file is written:
+each actor group's and script variable's `uHash` is the case-folding string hash (§12.5) of its `szName`, and
+each asset-list entry's `nIndex` is its place in the list; a stated value that differs is replaced and reported
+as a `derived:` warning, and list counts follow the lists. The rule holds for every entry of the three builds
+(Switch 1,102 actor groups, one script variable, 3,506 asset-list entries; Xbox 360 743, 1, 1,946; PS3 424 and
+1, no asset lists). `uStartingLocationGUID` is authored, not derived. The PS3 file is an older revision whose
+fields are not yet named; its hashes are set all the same. The stored file of each build is exported, built back
+from its JSON and from its JSON alone byte for byte. Three Xbox 360 rows of the layout table described fields
+that file does not have and overlapped others (`tAssetLists[7]`, `tAssetLists[8]`: it has seven asset lists;
+`tBannerParams.nLastAllocatedRewardId`: its banner block is 8 bytes shorter, and the values after it equal the
+Switch values 8 bytes later), and seven rows of its server data (`arLegendaryChanceMultiplier[10]` to `[16]`:
+it has ten multipliers, and the words after them hold the Switch values of `flHirelingTargetedItemChance` and on);
+they are removed.
 
 ---
 
