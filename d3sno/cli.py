@@ -307,6 +307,34 @@ def cmd_strings(args) -> int:
     return 0
 
 
+def cmd_achievements(args) -> int:
+    """Stage 44: an ``.achu`` file to its view (JSON), or a view back to an ``.achu`` file."""
+    import json
+
+    from . import achievements
+    from .export import dumps
+
+    data = _read(args.file)
+    if _git_refused([args.output], args.force):
+        return 2
+    if data.lstrip()[:1] == b"{":
+        try:
+            view = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            print(f"error: {args.file}: {exc}", file=sys.stderr)
+            return 2
+        out = achievements.write_achievements(view)
+        Path(args.output).write_bytes(out)
+        for line in achievements.check_achievements(view):
+            _print(f"warning: {line}")
+        _print(f"wrote {args.output} ({len(out)} bytes)")
+        return 0
+    view = achievements.read_achievements(data, args.build)
+    Path(args.output).write_bytes(dumps(view))
+    _print(f"wrote {args.output}: " + ", ".join(f"{len(view[g])} {g}" for g in achievements.GROUPS))
+    return 0
+
+
 def cmd_balance(args) -> int:
     if args.gbid:
         _print(str(balance.gbid(args.gbid)))
@@ -941,7 +969,8 @@ LINKS_NOTE = (
     "NAME is a CoreTOC name, a handle, EXT:NAME (e.g. acr:Wizard_Male) or a node id (sno:acr:123, gbid:2:-5)."
 )
 
-_WRITE_COMMANDS = ("export", "apply", "links", "list", "serve", "create", "texture-import", "mesh-import", "mesh-transplant", "replace", "add")
+_WRITE_COMMANDS = ("export", "apply", "links", "list", "serve", "create", "texture-import", "mesh-import", "mesh-transplant", "replace", "add",
+                   "achievements")
 
 
 def make_parser() -> argparse.ArgumentParser:
@@ -984,6 +1013,11 @@ def make_parser() -> argparse.ArgumentParser:
     sub = add("power", cmd_power)
     sub.add_argument("file")
     sub.add_argument("--disasm", action="store_true")
+    add_build(sub)
+    sub = add("achievements", cmd_achievements)  # stage 44
+    sub.add_argument("file", help="an .achu file (written as its view) or a view JSON (written as an .achu file)")
+    sub.add_argument("-o", "--output", required=True)
+    sub.add_argument("--force", action="store_true", help="write inside a git working tree anyway")
     add_build(sub)
     sub = add("mesh", cmd_mesh)
     sub.add_argument("file")

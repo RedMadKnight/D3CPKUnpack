@@ -536,6 +536,16 @@ Switch values 8 bytes later), and seven rows of its server data (`arLegendaryCha
 it has ten multipliers, and the words after them hold the Switch values of `flHirelingTargetedItemChance` and on);
 they are removed.
 
+Stage 44 reads and writes achievement tables: `d3sno achievements FILE.achu -o FILE.json` writes the view of an
+`.achu` file (format `d3sno-achievements`: categories, achievements, criteria and file attributes, each message's
+fields by name; a field the message leaves out is no key, a stored 0 stays a key; flag words carry their bit
+names, event and modifier-condition ids their names), and `d3sno achievements FILE.json -o FILE.achu` writes it
+back, fields in field-number order with the shortest varints, and warns about links that point at nothing (a
+criterion's achievement, an achievement's category, superseding achievement and the achievement whose criteria it
+shares, a category's parent). Every stored file of the three builds (Switch 1,357,843 bytes, Xbox 360 605,165,
+PS3 457,987) is read and written back byte for byte. The output is refused inside a git working tree without
+`--force`.
+
 ---
 
 ## 1. Build under observation
@@ -1149,7 +1159,7 @@ are given in the fixed section.
 | `.dat`, magic `0xAABB0004` | SNO manifest: `{u32 group, u32 sno}` records after the magic. On build A, `Misc\ActN.app.dat` and `Misc\ActN.game.dat` together list exactly the SNOs of that act's archive and its locale archives. That does not hold on build B |
 | `.dat`, magic `0xBBCC0005` | Sprite table: `{u32 nameHash, u32 texSno, u32 frame}` records after the magic. The hash is §12's, case-sensitive |
 | `.sbt` | UTF-8 subtitle text with CRLF line ends, cue lines `HH:MM:SS:cc - HH:MM:SS:cc` |
-| `.achu` | Protobuf wire format; no schema recovered |
+| `.achu` | Protobuf wire format: categories, achievements, criteria and attributes (`d3sno achievements`, stage 44) |
 | `.fsb` | Plain FSB5 sound banks |
 | `.ogg`, `.ogv` | Plain Ogg |
 | `ComplexTypeDescriptorSizes.dat` | Build B only: `u32 0xAABBCCDD`, then 396 records of `{char name[64], u32 size, u32 fieldOffset[256]}`, on 64-bit layout. It lists every SNO type's struct, and its name, size and offsets guided §12 and §13's build B layouts |
