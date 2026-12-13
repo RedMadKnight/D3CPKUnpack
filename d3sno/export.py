@@ -1647,6 +1647,8 @@ class _Run:
 
             folder, read_view, _ = view_of(item.ext)
             view41 = read_view(item.data, item.build, self.names or None)
+            if item.ext == "adv":  # stage 45: the marker set, resolved, when the export can read it
+                self.adventure_placement(item, view41)
             outputs.append((f"data/{folder}/{item.handle}.json", lambda: dumps(view41), {}))
         self.emit(item, outputs)
         cov = self.coverage[item.ext]
@@ -1667,6 +1669,26 @@ class _Run:
                               link={"group": (group_by_id(group).extension if group_by_id(group) else str(group)),
                                     "handle": handle})
         return True
+
+    def adventure_placement(self, item: _Item, view: dict) -> None:
+        """Stage 45: ``placement`` in an adventure view, from the marker set it names (when the run can read it)."""
+        from .encounter import adventure_placement
+
+        target = view.get("marker_set")
+        if not isinstance(target, dict):
+            return
+        if not hasattr(self, "_adventure_sets"):  # None: the run reads no marker sets
+            self._adventure_sets = self.by_handle("mrk") if "mrk" in self.items or self.select is not None else None
+        if self._adventure_sets is None:
+            return
+        found = self._adventure_sets.get(target["handle"])
+        if found is None:
+            self.note(item, "missing_dependency", True, None, needs=[_link(24, target["handle"])])
+            return
+        try:
+            view["placement"] = adventure_placement(view, found.data, self.names or None)
+        except FormatError as exc:
+            self.note(item, "parse_error", True, f"marker set: {exc}")
 
     # --- results -----------------------------------------------------------------------------
     def manifest(self, created: str) -> dict:

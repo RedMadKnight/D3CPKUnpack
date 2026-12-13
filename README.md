@@ -107,7 +107,7 @@ per-second values, degrees), links by path, and written back to the file by `app
 | `.ams` | Ambient sound | V | V | V | V | V | Ambient sound view (stage 40): background loop, two random sounds with radius and period, fixed-interval sound, joint-speed volume and pitch, pitch in semitones, sounds by path |
 | `.rev` | Reverb | V | V | V | V | V | Reverb view (stage 40): levels in millibels and decibels, delays and decay in seconds, reference frequencies in hertz, scale flags by name |
 | `.aib`, `.ais` | AI behaviour, AI state | V | V | V | V | V | AI views (stage 41): a behaviour's eight states by path; a state's two decisions with their entries: power, target type, movement style, conditions with their parameters, weight, priority, cool-up and cool-down in ticks and seconds, and the state slot it switches to |
-| `.enc`, `.bos`, `.adv` | Encounter, boss encounter, adventure | V | V | V | V | V | Encounter view (stage 41): spawn options with actor, weight, chance and team by name; boss view: labels, reset and portal flags, quest range, worlds, scripts; adventure view: marker actor and set, spawn-free radius, rotation in degrees |
+| `.enc`, `.bos`, `.adv` | Encounter, boss encounter, adventure | V | V | V | V | V | Encounter view (stage 41): spawn options with actor, weight, chance and team by name; boss view: labels, reset and portal flags, quest range, worlds, scripts; adventure view: marker actor and set, spawn-free radius, rotation in degrees, and (stage 45) its marker set resolved |
 | `.act`, `.qsr`, `.aco` | Act, quest range, accolade | V | V | V | V | V | Act view (stage 41): quests in order, waypoints with world, level area, buttons, quest range and map place, start locations; quest-range view: start and end quest steps; accolade view: icon |
 | `.scg`, `.flg`, `.ctr`, `.ant`, `.vib`, `.dfn` | Scene groups, flag sets, control schemes, anim trees, vibrations and dungeon finders | V | V | V | V | V | Named JSON only, no view yet (stage 23): every field named from the type information, curves as node lists, enum values, flag bits and links by name, units stated (time in ticks of 1/60 s, speeds per tick, angles in radians). PS3 is an older revision of these formats: fields without a known PS3 place stay as raw words |
 
@@ -545,6 +545,20 @@ criterion's achievement, an achievement's category, superseding achievement and 
 shares, a category's parent). Every stored file of the three builds (Switch 1,357,843 bytes, Xbox 360 605,165,
 PS3 457,987) is read and written back byte for byte. The output is refused inside a git working tree without
 `--force`.
+
+Stage 45 resolves an adventure's marker set. When the export can read the `.mrk` file an adventure names, its view
+(`data/adventure/<handle>.json`) also holds `placement`: the rotation choices (`fixed`, `steps` with every angle in
+degrees, or a `range`), the no-spawn radius and circles, the set's bounds, label and flags, and every marker with its
+type, link, position and turn relative to the adventure's origin (with its yaw in degrees when it only turns about
+the vertical axis), its tags by name, its links and whether it is one of the set's special markers; `rule` says how
+the markers are placed. `placement` is not read back: `apply` writes the `.adv` file from the other keys. Of the
+adventures (Switch 701, Xbox 360 573, PS3 319), all but one per build name a marker set, every one of which reads.
+Their markers (3,020, 2,488 and 1,590) are actors (2,555, 2,074, 1,342), encounters (380, 332, 248), events (61,
+59, 0), map markers (23, 23, 0) and one script marker on Switch; all but 49, 44 and 2 only turn about the vertical
+axis, and every marker set's label is -1 (always active). The rotation is fixed in 691, 565 and 318 adventures,
+picked in steps (0 to 270 by 90, or 0 to 330 by 30) in 7, 7 and 0, and from -30 to 30 degrees in 2 on Switch; the
+no-spawn radius is 0 in 676, 570 and 319. The order of the turns in `rule` is the one d3sno uses for a scene's
+markers in a world; for adventures it is not checked against the game.
 
 ---
 
