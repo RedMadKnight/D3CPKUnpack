@@ -44,7 +44,8 @@ ENUM_TABLE = "f58_enums.tsv"
 OWN_HANDLE = "tHeader.snoHandle"  # ``57`` AG2: the top record's own handle, not changed by the import
 GROUPS = ("prt", "efg", "lit", "mus", "ams", "aib", "ais", "adv", "qsr", "xpl", "dfn", "wth", "trl", "rop", "clt",
           "shk", "srf", "obs", "phy", "rev", "tut", "bos", "aco", "act", "enc", "an2", "scg", "flg", "ctr", "ant",
-          "vib", "ui", "fnt")  # stage 36: UI dialogs and fonts, with views beside (``ui_view``)
+          "vib", "ui", "fnt", "tme")  # stage 36: UI dialogs and fonts, with views beside (``ui_view``); stage 42: timed
+# events (with the view of ``level_area``)
 FINDINGS = ("layout_conflict", "curve_count_differs", "link_unresolved")
 FLOATS = frozenset({"FLOAT", "ANGLE", "VELOCITY", "IMPULSE", "ACCEL", "MASS", "ANGULARVELOCITY"})
 NODES = "ptArrayNodes"

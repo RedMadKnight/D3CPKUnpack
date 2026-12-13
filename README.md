@@ -79,9 +79,9 @@ per-second values, degrees), links by path, and written back to the file by `app
 | `.can` | Animation codec data (PS3, Xbox 360) | V | V | V | V | X | |
 | `.nav` | Navigation (PS3, Xbox 360) | V | V | V | V | X | |
 | `.scn` | Scene | V | V | V | V | V | Navigation cells and neighbours derived |
-| `.wrl`, `.mrk`, `.lvl` | World, marker set, level area | V | V | V | V | V | Cluster counter and marker list derived; generator commands of generated worlds (stage 32) |
+| `.wrl`, `.mrk`, `.lvl` | World, marker set, level area | V | V | V | V | V | Cluster counter and marker list derived; generator commands of generated worlds (stage 32); level-area view (stage 42): parent and open-world areas, gizmo spawns by location with weighted choices, spawn populations with their groups and monsters (rarity, counts, spread) |
 | `.acr`, `.mon` | Actor, monster | V | V | V | V | V | Actor bounds derived from the appearance |
-| `.qst`, `.cnv`, `.cnl`, `.trs`, `.cnd`, `.rcp`, `.lor`, `.skl`, `.tme` | Gameplay records | V | V | V | V | V | List counts derived. Lore view of `.lor` (stage 37): category, reward, string-list keys of title, signature and body |
+| `.qst`, `.cnv`, `.cnl`, `.trs`, `.cnd`, `.rcp`, `.lor`, `.skl`, `.tme` | Gameplay records | V | V | V | V | V | List counts derived. Lore view of `.lor` (stage 37): category, reward, string-list keys of title, signature and body; timed-event view of `.tme` (stage 42): duration in ticks and seconds |
 | `.snd`, `.sbk` | Sound, sound bank | V | V | V | V | V | Bank rows derived from the sample files |
 | `.fsb` | FSB5 sample bank | V | V | V | V | V | Headers and sample names; audio is not decoded. New banks from Ogg Vorbis or frames, with seek tables |
 | `.mat` | Material | V | V | V | V | V | New materials; texture links set, added and checked. Material view (stage 38): shader map, colours, texture slots by name with tiling and scroll, the five ground layers, walkable flag, tags by name |
@@ -504,6 +504,22 @@ are filled in. Every file of these types (Switch 758 `.aib`, 1,120 `.ais`, 701 `
 419 `.enc`, 9 `.act`, 1 `.aco`; Xbox 360 560, 855, 573, 1,334, 35, 371, 7, 1; PS3 336, 529, 319, 1,061, 25,
 275, 5, 1, with differing copies of one name counted apiece) reads as a view, and the view written as JSON
 text builds its stored bytes.
+
+Stage 42 reads level areas and timed events: each `.lvl` file is also written to
+`data/level_area/<handle>.json` (until now its JSON held only the header) and each `.tme` file to
+`data/tme/<handle>.json` and `data/timed_event/<handle>.json`. A level-area view gives the flags, the parent
+and open-world display areas and the server data: the gizmo spawns by gizmo location index (spawn minimum
+and maximum, required quest, flags, no-spawn chance, condition and the weighted choices, each an actor with
+its random facing and pick limit) and the spawn populations (name, weight, farming multipliers, pick counts,
+dungeon-finder weathers and boss encounter, and the spawn groups: distribution by name, density, chance,
+exact count, team by name, type, condition, and the monsters with rarity by name, count and spread). A
+timed-event view gives the duration in ticks and seconds. PS3 holds an older revision: 26 gizmo locations of
+352 bytes whose last 344 bytes stay under `unknown`, one actor in each gizmo entry instead of a list of
+choices, no parent or open-world area, no spawn-override area, no weathers, boss encounter or group
+condition. `apply` writes an edited view back as its whole file (`write_level_area`, `write_timed_event`):
+the count words follow the lists, and equal blocks are pointed at once, as in every stored file. Every file
+of these types (Switch 709 `.lvl` and 71 `.tme`, Xbox 360 463 and 27, PS3 260 and 9) reads as a view, and the
+view written as JSON text builds its stored bytes.
 
 ---
 

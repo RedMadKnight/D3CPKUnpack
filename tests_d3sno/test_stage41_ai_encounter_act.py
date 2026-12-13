@@ -418,7 +418,7 @@ class Refusals(unittest.TestCase):
 
     def test_every_view_is_registered(self):
         for ext, (folder, read, write) in ((e, RV.view_of(e)) for e in RV.VIEWS):
-            self.assertIn(ext, E.GROUPS)
+            self.assertIn(ext, X.EXPORT_GROUPS)  # stage 42: ``lvl`` is exported, not one of ``E.GROUPS``
             self.assertEqual(AP.VIEW_IMPORTS[ext], folder)
             self.assertNotEqual(folder, ext)  # never the folder of the generic JSON
 

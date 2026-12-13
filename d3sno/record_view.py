@@ -319,7 +319,7 @@ def read_tree(data: bytes, ext: str, build: str | None = None):
     return tree, header, arrays
 
 
-# The views of stage 41: extension -> (folder of ``data/<folder>/<handle>.json``, module, reader, writer).
+# The views of stage 41 (and stage 42): extension -> (folder of ``data/<folder>/<handle>.json``, module, reader, writer).
 VIEWS = {
     "aib": ("ai_behavior", "ai", "read_ai_behavior", "write_ai_behavior"),
     "ais": ("ai_state", "ai", "read_ai_state", "write_ai_state"),
@@ -329,6 +329,9 @@ VIEWS = {
     "act": ("act_info", "act", "read_act", "write_act"),
     "qsr": ("quest_range", "act", "read_quest_range", "write_quest_range"),
     "aco": ("accolade", "act", "read_accolade", "write_accolade"),
+    # stage 42: level areas and timed events
+    "lvl": ("level_area", "level_area", "read_level_area", "write_level_area"),
+    "tme": ("timed_event", "level_area", "read_timed_event", "write_timed_event"),
 }
 
 

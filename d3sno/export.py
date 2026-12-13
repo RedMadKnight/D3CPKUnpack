@@ -1244,7 +1244,7 @@ class _Run:
             self.export_item(item, self.job_world)
         for ext in ("lvl", "mrk", "phm"):
             for item in self.items_of(ext):
-                self.export_item(item, self.json_job(json_jobs[ext]))
+                self.export_item(item, self.job_level_area if ext == "lvl" else self.json_job(json_jobs[ext]))
         for item in self.items_of("stl"):
             self.export_item(item, self.job_strings)
         for item in self.items_of("lor"):  # stage 37
@@ -1280,6 +1280,22 @@ class _Run:
             self.emit(item, [(f"data/{item.ext}/{item.handle}.json", lambda: dumps(document), {})])
             return True
         return job
+
+    def job_level_area(self, item: _Item):
+        """Stage 42: the generic ``data/lvl/<handle>.json`` and the level-area view ``data/level_area/<handle>.json``. A
+        file the view does not read keeps the generic JSON alone."""
+        from .level_area import read_level_area
+
+        document = _level_area_json(item.data, item.build)
+        outputs = [(f"data/lvl/{item.handle}.json", lambda: dumps(document), {})]
+        try:
+            view = read_level_area(item.data, item.build, self.names or None)
+        except FormatError:
+            view = None
+        if view is not None:
+            outputs.append((f"data/level_area/{item.handle}.json", lambda: dumps(view), {}))
+        self.emit(item, outputs)
+        return True
 
     def job_material(self, item: _Item):
         """Stage 38: the generic ``data/mat/<handle>.json`` and the material view ``data/material/<handle>.json``."""
