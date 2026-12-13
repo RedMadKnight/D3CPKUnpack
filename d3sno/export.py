@@ -1646,10 +1646,16 @@ class _Run:
             from .record_view import view_of
 
             folder, read_view, _ = view_of(item.ext)
-            view41 = read_view(item.data, item.build, self.names or None)
+            try:
+                view41 = read_view(item.data, item.build, self.names or None)
+            except FormatError:
+                if item.ext != "dfn":  # stage 46: no PS3 dungeon-finder view; the generic JSON stays
+                    raise
+                view41 = None
             if item.ext == "adv":  # stage 45: the marker set, resolved, when the export can read it
                 self.adventure_placement(item, view41)
-            outputs.append((f"data/{folder}/{item.handle}.json", lambda: dumps(view41), {}))
+            if view41 is not None:
+                outputs.append((f"data/{folder}/{item.handle}.json", lambda: dumps(view41), {}))
         self.emit(item, outputs)
         cov = self.coverage[item.ext]
         counts = cov["leaves"].setdefault(item.build, {"named": 0, "unnamed": 0, "open": 0})

@@ -332,6 +332,7 @@ VIEWS = {
     # stage 42: level areas and timed events
     "lvl": ("level_area", "level_area", "read_level_area", "write_level_area"),
     "tme": ("timed_event", "level_area", "read_timed_event", "write_timed_event"),
+    "dfn": ("dungeon_finder", "dungeon_finder", "read_dungeon_finder", "write_dungeon_finder"),  # stage 46
 }
 
 

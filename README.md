@@ -109,7 +109,7 @@ per-second values, degrees), links by path, and written back to the file by `app
 | `.aib`, `.ais` | AI behaviour, AI state | V | V | V | V | V | AI views (stage 41): a behaviour's eight states by path; a state's two decisions with their entries: power, target type, movement style, conditions with their parameters, weight, priority, cool-up and cool-down in ticks and seconds, and the state slot it switches to |
 | `.enc`, `.bos`, `.adv` | Encounter, boss encounter, adventure | V | V | V | V | V | Encounter view (stage 41): spawn options with actor, weight, chance and team by name; boss view: labels, reset and portal flags, quest range, worlds, scripts; adventure view: marker actor and set, spawn-free radius, rotation in degrees, and (stage 45) its marker set resolved |
 | `.act`, `.qsr`, `.aco` | Act, quest range, accolade | V | V | V | V | V | Act view (stage 41): quests in order, waypoints with world, level area, buttons, quest range and map place, start locations; quest-range view: start and end quest steps; accolade view: icon |
-| `.scg`, `.flg`, `.ctr`, `.ant`, `.vib`, `.dfn` | Scene groups, flag sets, control schemes, anim trees, vibrations and dungeon finders | V | V | V | V | V | Named JSON only, no view yet (stage 23): every field named from the type information, curves as node lists, enum values, flag bits and links by name, units stated (time in ticks of 1/60 s, speeds per tick, angles in radians). PS3 is an older revision of these formats: fields without a known PS3 place stay as raw words |
+| `.scg`, `.flg`, `.ctr`, `.ant`, `.vib`, `.dfn` | Scene groups, flag sets, control schemes, anim trees, vibrations and dungeon finders | V | V | V | V | V | `.dfn`: dungeon-finder view (stage 46): level tables with weights and shares, transitions and populations, links by name, on Switch and Xbox 360 (PS3 has no `.dfn` file). The others: named JSON only, no view yet (stage 23): every field named from the type information, curves as node lists, enum values, flag bits and links by name, units stated (time in ticks of 1/60 s, speeds per tick, angles in radians). PS3 is an older revision of these formats: fields without a known PS3 place stay as raw words |
 
 **Not done yet:** names for the AI condition, target and cool-down numbers; names for the PS3 `.glo` fields; creating
 `.stl`, `.gam`, `.pow`, `.scr`, `.can` and `.nav` files; writing cutscene archives;
@@ -559,6 +559,23 @@ axis, and every marker set's label is -1 (always active). The rotation is fixed 
 picked in steps (0 to 270 by 90, or 0 to 330 by 30) in 7, 7 and 0, and from -30 to 30 degrees in 2 on Switch; the
 no-spawn radius is 0 in 676, 570 and 319. The order of the turns in `rule` is the one d3sno uses for a scene's
 markers in a world; for adventures it is not checked against the game.
+
+Stage 46 reads and writes dungeon finders: each `.dfn` file is exported to `data/dungeon_finder/<handle>.json`
+(format `d3sno-dungeon-finder`) beside its generic JSON, and `apply` writes an edited view back. The view is the
+list of level tables, each with its world tileset, weight, density multipliers, boss encounter (and on Switch its
+elite population and tiered-rift exclusion), its transitions (next world, weight) and its populations (level area,
+population name, weight, PlayStation-only flag); worlds, level areas and encounters are links with their index
+names. The three weight totals and the transitions' table index are 0 in every stored file, so the game fills them
+in: the view gives each list's total and each entry's share in percent, and each transition's `next_table` (the
+first table whose tileset is its next world); these are not read back, and the stored words are written as 0
+unless the view states `stored_total`, `stored_totals` or `stored_table_index`. Tables, transitions and populations
+may be edited, added and removed; equal lists are stored once, as the game's files hold them. In every record an
+array field is 8 bytes of its own (0 in every file) followed by its pair: the level tables at 0x10 with the pair
+at 0x18, a table's transitions at 0x08 (pair 0x10) and populations at 0x18 (pair 0x20). A Switch table is 72
+bytes (transition 16, population 80); an Xbox 360 table is 64 bytes, without the elite population and the
+exclusion words, with its totals at 0x38 (transition 8 bytes, population 76). Every `.dfn` file (Switch 4, Xbox 360
+5; the largest, Switch `X1_DungeonFinderEngine`, has 150 tables) is read and written back byte for byte, and every
+link has an index name.
 
 ---
 
