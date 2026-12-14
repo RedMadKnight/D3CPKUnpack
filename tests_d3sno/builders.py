@@ -1333,12 +1333,45 @@ def scene_entry(build: str, handle, position=(0.0, 0.0, 0.0), rotation=(0.0, 0.0
 DEFAULT_COMMANDS = (("Add Hub", 3, [(0, 0xF8007, 2)]),)
 
 
+def _sub_group(img: "Image", order: str, group) -> bytes:
+    """``72``: (condition, count, entries); an entry is (scene, weight, labels of (label, weight))."""
+    condition, count, entries = group
+    rows = bytearray()
+    for scene, weight, labels in entries:
+        row = Image(32, order)
+        row.put(0, "3i", scene, weight, len(labels))
+        if labels:
+            row.put(0x18, "II", *img.append(b"".join(struct.pack(order + "2i", *l) for l in labels)))
+        rows += row.done()
+    out = Image(32, order)
+    out.put(0, "3i", condition, count, len(entries))
+    if rows:
+        out.put(0x18, "II", *img.append(bytes(rows)))
+    return out.done()
+
+
+def cluster_records(img: "Image", order: str, clusters) -> bytes:
+    """``72``: (name, cluster id, groups, default group) records of 184 bytes."""
+    out = bytearray()
+    for name, cluster_id, groups, default in clusters:
+        rec = Image(184, order)
+        rec.raw(0, name.encode("latin-1"))
+        rec.put(0x80, "2i", cluster_id, len(groups))
+        made = b"".join(_sub_group(img, order, g) for g in groups)
+        if made:
+            rec.put(0x90, "II", *img.append(made))
+        rec.raw(0x98, _sub_group(img, order, default))
+        out += rec.done()
+    return bytes(out)
+
+
 def build_wrl(build: str, chunks=(), tiles=None, marker_sets=(), generated=0, block_size=None,
               chunk_count=None, commands=DEFAULT_COMMANDS, parents=(-1,), generator_tags=(),
-              tile_tags=(), custom=None, command_count=None) -> bytes:
+              tile_tags=(), custom=None, command_count=None, clusters=None) -> bytes:
     """``chunks`` is a list of lists of scene entry bytes. ``tiles`` is generator tile rows.
     ``commands``: (name, type, tag records); ``custom``: (kind, size x, size y, anchor x, anchor y,
-    cells of 9 ints) for the first tile; ``tile_tags`` go on every tile (``71``)."""
+    cells of 9 ints) for the first tile; ``tile_tags`` go on every tile (``71``). ``clusters``: scene
+    cluster records for ``cluster_records`` (``72``); without them the block holds 4 bytes ``clus``."""
     order = order_of(build)
     fixed = 0x100 if build == "ps3" else 0xC0
     img = Image(0x10 + fixed, order)
@@ -1389,8 +1422,12 @@ def build_wrl(build: str, chunks=(), tiles=None, marker_sets=(), generated=0, bl
     if lists:
         block.put(0x10, "II", *img.append(bytes(lists)))
     block.put(0x38, "i", 8)
-    block.put(0x40, "i", 1)
-    block.put(0x50, "II", *img.append(b"clus"))
+    if clusters is None:
+        block.put(0x40, "i", 1)
+        block.put(0x50, "II", *img.append(b"clus"))
+    else:
+        block.put(0x40, "i", len(clusters))
+        block.put(0x50, "II", *img.append(cluster_records(img, order, clusters)))
     block.put(0x58, "4i", 21, 22, 23, 24)
     block.put(0x68 if build == "ps3" else 0x74, "ii", 31, 32)
     raw = block.done()

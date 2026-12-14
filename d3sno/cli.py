@@ -397,6 +397,12 @@ def cmd_level(args) -> int:
     _print(f"build {wrl.build}, generated {wrl.is_generated}, "
            f"scenes {len(wrl.scene_entries)}, generators {generators}, "
            f"world marker sets {len(wrl.marker_sets)}")
+    for cluster in (wrl.server.clusters if wrl.server else []):  # ``72``
+        groups = ", ".join(
+            f"{g.count}x{len(g.entries)}" + ("" if g.condition == -1 else f" if {g.condition}")
+            for g in cluster.groups)
+        _print(f"cluster {cluster.cluster_id} {cluster.name!r}: groups [{groups}], "
+               f"default {len(cluster.default.entries)}")
     if not args.archive:
         for entry in wrl.scene_entries:
             _print(f"scene {entry.handle} at {entry.position}")
@@ -409,6 +415,10 @@ def cmd_level(args) -> int:
         state = " conditional" if placed.conditional else ""
         _print(f"{placed.marker.type_name or placed.marker.type} {placed.marker.group}:"
                f"{placed.marker.handle} at {placed.position}{state}")
+    fills = world.fill_sub_scenes(wrl, layout, args.seed, world.MODE_CONDITIONS[args.mode])  # ``72``
+    for fill in fills:
+        what = f"scene {fill.scene} label {fill.label}" if fill.scene is not None else fill.reason
+        _print(f"sub-scene slot cluster {fill.cluster_id} at {fill.position}: {what}")
     return 0
 
 
@@ -1062,6 +1072,9 @@ def make_parser() -> argparse.ArgumentParser:
     sub.add_argument("file")
     sub.add_argument("--archive", action="append", help="repeat for each archive")
     sub.add_argument("--toc", help="CoreTOC.dat, to find scenes and marker sets by handle")
+    sub.add_argument("--seed", type=int, help="seed for filling sub-scene slots (default: the world's)")
+    sub.add_argument("--mode", choices=sorted(world.MODE_CONDITIONS), default="story",
+                     help="game mode whose cluster groups count (default story)")
     add_build(sub)
     sub = add("collision", cmd_collision)
     sub.add_argument("file")

@@ -31,6 +31,18 @@ _LIST_SIZE = 24
 _COMMAND_SIZE = 152
 _COMMAND_NAME = 128
 _CELL_SIZE = 36
+# ``72``: the world's scene clusters (the server block's pair at 0x50; the same offsets on every build).
+CLUSTER_SIZE = 0xB8
+CLUSTER_NAME = 128
+GROUP_SIZE = 32
+SUB_ENTRY_SIZE = 32
+LABEL_SIZE = 8
+CONDITION_GROUP = 51
+# ``72``: the two conditions that the Switch clusters use (Condition files ``GameIsStoryMode`` and
+# ``GameIsOpenWorld``); a group with no condition stores -1.
+CONDITION_STORY_MODE = 337758
+CONDITION_ADVENTURE_MODE = 316384
+MODE_CONDITIONS = {"story": (CONDITION_STORY_MODE,), "adventure": (CONDITION_ADVENTURE_MODE,), "none": ()}
 _CLUSTER_AT = ByBuild({"switch": 0x48, "ps3": 0x44})  # a tile's cluster id
 # The scene entry's SceneSpecification starts at 0x24; its DRLG words (``71``): DRLG index, scene chunk,
 # on-path bits (every build), then on Switch and x360 tile type, tile family and the creation info.
@@ -290,16 +302,56 @@ class Generator:
     tags: TagMap | None = None                              # the generator's own tags
 
 
+@dataclass(frozen=True)
+class SubSceneLabel:
+    """``72``: a label a sub-scene entry may switch on: the ``label`` of one of the chosen scene's marker
+    sets (-1: none), with its weight."""
+
+    label: int
+    weight: int
+
+
+@dataclass(frozen=True)
+class SubSceneEntry:
+    """``72``: a scene that can fill a sub-scene slot, with its weight and labels."""
+
+    scene: int  # a scene handle (group 33)
+    weight: int
+    labels: tuple[SubSceneLabel, ...] = ()
+
+
+@dataclass(frozen=True)
+class SubSceneGroup:
+    """``72``: weighted scenes. ``count``: how many of the cluster's slots the group fills (0 in the
+    default group, which fills the rest). ``condition``: a Condition handle (group 51), -1 for none."""
+
+    condition: int
+    count: int
+    entries: tuple[SubSceneEntry, ...] = ()
+
+
+@dataclass(frozen=True)
+class SceneCluster:
+    """``72``: one record of the world's scene clusters; the scene entries with this ``cluster_id``
+    hold its slots."""
+
+    name: str
+    cluster_id: int
+    groups: tuple[SubSceneGroup, ...]
+    default: SubSceneGroup
+
+
 @dataclass
 class ServerBlock:
     generators: list[Generator]
     scene_lists: list[list[SceneEntry]]
     next_cluster_id: int
     cluster_count: int
-    clusters_raw: bytes
+    clusters_raw: bytes  # kept for the byte-exact JSON import; ``clusters`` is the decoded view
     navigation_powers: tuple[int, ...]
     script_handle: int
     seed: int
+    clusters: list[SceneCluster] = field(default_factory=list)  # ``72``
 
 
 @dataclass
@@ -395,6 +447,46 @@ def _read_generator(view: ByteView, raw: bytes, build: str, position: int) -> Ge
     return Generator(tiles, count, commands_raw, raw, commands, parents, tags)
 
 
+def _array(view: ByteView, at: int, count: int, size: int, what: str) -> Pair:
+    pair = view.pair(at)
+    if count < 0 or pair.size != count * size:
+        raise FormatError(f"{what}: {pair.size} bytes for {count} of {size}", at)
+    view.pair_data(pair, at, what)
+    return pair
+
+
+def _read_group(view: ByteView, at: int) -> SubSceneGroup:
+    condition, count, entry_count = view.unpack("3i", at)
+    pair = _array(view, at + 0x18, entry_count, SUB_ENTRY_SIZE, "sub-scene entries")
+    entries = []
+    for e in range(pair.file_offset, pair.file_offset + pair.size, SUB_ENTRY_SIZE):
+        scene, weight, label_count = view.unpack("3i", e)
+        labels = _array(view, e + 0x18, label_count, LABEL_SIZE, "sub-scene labels")
+        entries.append(SubSceneEntry(scene, weight, tuple(
+            SubSceneLabel(*view.unpack("2i", l))
+            for l in range(labels.file_offset, labels.file_offset + labels.size, LABEL_SIZE)
+        )))
+    return SubSceneGroup(condition, count, tuple(entries))
+
+
+def read_clusters(view: ByteView, pair: Pair, count: int, position: int) -> list[SceneCluster]:
+    """``72``: the scene clusters: ``count`` records of 184 bytes (name, id, groups, default group)."""
+    if count < 0 or pair.size != count * CLUSTER_SIZE:
+        raise FormatError(f"clusters of {pair.size} bytes for {count}", position)
+    view.pair_data(pair, position, "clusters")
+    clusters = []
+    for at in range(pair.file_offset, pair.file_offset + pair.size, CLUSTER_SIZE):
+        name = view.data[at:at + CLUSTER_NAME].split(b"\0", 1)[0].decode("latin-1")
+        cluster_id, group_count = view.unpack("2i", at + 0x80)
+        groups = _array(view, at + 0x90, group_count, GROUP_SIZE, "sub-scene groups")
+        clusters.append(SceneCluster(
+            name, cluster_id,
+            tuple(_read_group(view, g) for g in range(groups.file_offset, groups.file_offset + groups.size, GROUP_SIZE)),
+            _read_group(view, at + 0x98),
+        ))
+    return clusters
+
+
 def _read_server(view: ByteView, pair: Pair, build: str, warnings: list[str]) -> ServerBlock:
     size = _BLOCK_SIZE[build]
     if pair.size != size:
@@ -419,10 +511,16 @@ def _read_server(view: ByteView, pair: Pair, build: str, warnings: list[str]) ->
     if generators and any(scene_lists):
         warnings.append("world has both scene lists and generator data")
     script_at, seed_at = (0x74, 0x78) if build != "ps3" else (0x68, 0x6C)
+    clusters_pair = view.pair(pair.file_offset + 0x50)
+    clusters_raw = view.pair_data(clusters_pair, pair.file_offset + 0x50, "clusters")
+    try:
+        clusters = read_clusters(view, clusters_pair, r.i32(0x40), pair.file_offset + 0x50)
+    except FormatError as error:
+        clusters = []
+        warnings.append(f"scene clusters not read: {error}")
     return ServerBlock(
-        generators, scene_lists, r.i32(0x38), r.i32(0x40),
-        view.pair_data(r.pair(0x50), pair.file_offset + 0x50, "clusters"), r.unpack("4i", 0x58),
-        r.i32(script_at), r.i32(seed_at),
+        generators, scene_lists, r.i32(0x38), r.i32(0x40), clusters_raw, r.unpack("4i", 0x58),
+        r.i32(script_at), r.i32(seed_at), clusters,
     )
 
 
@@ -523,3 +621,133 @@ def lay_out_world(
                 marker, set_handle, None, position, marker.rotation, False,
             ))
     return layout
+
+
+# --- ``72``: filling the sub-scene slots ---------------------------------------------------------------
+
+FILL_NO_CLUSTER = "scene_not_in_cluster"     # the slot's scene entry has cluster id -1
+FILL_NO_RECORD = "no_cluster_record"         # the cluster id has no record in the world's clusters
+FILL_NO_ENTRIES = "no_scene_for_slot"        # every pick is used and the default group is empty
+_GOLDEN = 0x9E3779B9
+
+
+class FillRandom:
+    """``72``: our own generator (not the game's): xorshift32 from a seed mixed with the cluster id.
+    Small on purpose, so that another reader (the engine) can give the same picks."""
+
+    def __init__(self, seed: int, cluster_id: int) -> None:
+        state = (seed ^ ((cluster_id + 1) * _GOLDEN)) & 0xFFFFFFFF
+        self.state = state or _GOLDEN
+
+    def next(self) -> int:
+        x = self.state
+        x ^= (x << 13) & 0xFFFFFFFF
+        x ^= x >> 17
+        x ^= (x << 5) & 0xFFFFFFFF
+        self.state = x
+        return x
+
+    def below(self, n: int) -> int:
+        return self.next() % n
+
+    def weighted(self, weights) -> int:
+        """An index, each with the chance weight / total (weights below 0 count as 0). With a total
+        of 0, every index is equally likely."""
+        weights = [max(w, 0) for w in weights]
+        total = sum(weights)
+        if total == 0:
+            return self.below(len(weights))
+        r = self.below(total)
+        for i, w in enumerate(weights):
+            if r < w:
+                return i
+            r -= w
+        raise AssertionError("unreachable")
+
+
+@dataclass
+class SubSceneFill:
+    """``72``: one sub-scene slot and the scene placed in it (``scene`` None: empty, ``reason`` says why).
+
+    ``position`` / ``rotation``: where the chosen scene's origin (its minimum corner) goes in the world:
+    the slot marker composed with its scene entry. ``group``: the index of the group picked from, -1 for
+    the default group. ``label``: the marker-set label switched on in the chosen scene, -1 for none."""
+
+    slot: PlacedMarker
+    cluster_id: int
+    scene: int | None
+    label: int
+    group: int
+    position: Vector
+    rotation: Quaternion
+    reason: str | None = None
+
+
+def _pick_label(entry: SubSceneEntry, rng: FillRandom) -> int:
+    if not entry.labels:
+        return -1
+    return entry.labels[rng.weighted([l.weight for l in entry.labels])].label
+
+
+def _cluster_picks(cluster: SceneCluster, slots: int, conditions, rng: FillRandom) -> list[tuple[int, SubSceneEntry | None]]:
+    """(group index, entry) for each slot of the cluster, in slot order."""
+    picks: list[tuple[int, SubSceneEntry | None]] = []
+    for g, group in enumerate(cluster.groups):
+        if group.condition != -1 and group.condition not in conditions:
+            continue
+        left = list(group.entries)
+        for _ in range(group.count):
+            if not group.entries:
+                break
+            if not left:
+                left = list(group.entries)
+            picks.append((g, left.pop(rng.weighted([e.weight for e in left]))))
+    picks = picks[:slots]
+    while len(picks) < slots:
+        entries = cluster.default.entries
+        picks.append((-1, entries[rng.weighted([e.weight for e in entries])] if entries else None))
+    for i in range(len(picks) - 1, 0, -1):  # Fisher-Yates: which slot gets which pick
+        j = rng.below(i + 1)
+        picks[i], picks[j] = picks[j], picks[i]
+    return picks
+
+
+def fill_sub_scenes(
+    world: WorldFile, layout: WorldLayout, seed: int | None = None, conditions=(CONDITION_STORY_MODE,),
+) -> list[SubSceneFill]:
+    """``72``: a scene for each sub-scene slot of ``layout`` (from ``lay_out_world``), in slot order.
+
+    Read from the data: which slots belong to which cluster (the slot's scene entry's ``cluster_id``),
+    the groups, their conditions, how many slots each fills, the weights and the labels. Our own rule:
+    the random source (``FillRandom``, seeded by ``seed``, else the world's stored seed), no entry
+    picked twice by one group while others are left, the default group for every slot left over,
+    and a shuffle that hands the picks to the slots. ``conditions``: the Condition handles that hold
+    (story mode by default; ``MODE_CONDITIONS``). The same inputs always give the same fills."""
+    if seed is None:
+        seed = world.server.seed if world.server is not None else 0
+    clusters = {c.cluster_id: c for c in world.server.clusters} if world.server is not None else {}
+    conditions = set(conditions)
+    by_cluster: dict[int, list[int]] = {}
+    for i, slot in enumerate(layout.sub_scene_slots):
+        if slot.scene is not None and slot.scene.cluster_id in clusters:
+            by_cluster.setdefault(slot.scene.cluster_id, []).append(i)
+    chosen: dict[int, tuple[int, SubSceneEntry | None, int]] = {}
+    for cluster_id in sorted(by_cluster):
+        rng = FillRandom(seed, cluster_id)
+        slots = by_cluster[cluster_id]
+        picks = _cluster_picks(clusters[cluster_id], len(slots), conditions, rng)
+        for i, (group, entry) in zip(slots, picks):
+            chosen[i] = (group, entry, _pick_label(entry, rng) if entry is not None else -1)
+    fills = []
+    for i, slot in enumerate(layout.sub_scene_slots):
+        cluster_id = slot.scene.cluster_id if slot.scene is not None else -1
+        group, entry, label = chosen.get(i, (-1, None, -1))
+        reason = None
+        if entry is None:
+            reason = (FILL_NO_CLUSTER if cluster_id == -1 else
+                      FILL_NO_RECORD if cluster_id not in clusters else FILL_NO_ENTRIES)
+        fills.append(SubSceneFill(
+            slot, cluster_id, None if entry is None else entry.scene, label, group,
+            slot.position, slot.rotation, reason,
+        ))
+    return fills

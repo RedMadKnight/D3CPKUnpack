@@ -248,7 +248,7 @@ class Worlds(unittest.TestCase):
                 self.assertEqual(entry.drlg["creation"]["tile_set"], 100)
 
     def test_neither_scene_lists_nor_generators(self):
-        read = W.parse_world(B.build_wrl("switch"))
+        read = W.parse_world(B.build_wrl("switch", clusters=[]))  # ``72``: no 4-byte cluster stand-in
         self.assertEqual((read.server.generators, read.scene_entries), ([], []))
         self.assertEqual(read.warnings, [])
 

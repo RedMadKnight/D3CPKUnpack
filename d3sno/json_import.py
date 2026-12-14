@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 
 from . import collision, collision_write, effects, enums, export, material, navigation, records, world
 from . import sno_layout as L
-from .binary import ByteView, FormatError, build_order
+from .binary import ByteView, FormatError, Pair, build_order
 from .power import TAG_FLOAT
 from .sno import group_by_extension, group_by_id
 from .transform import quat_normalise
@@ -576,12 +576,43 @@ def _world_places(data: bytes, build: str) -> dict:
         out[("server", "cluster_count")] = Place("num", base + 0x40, "i")
         clusters = view.pair(base + 0x50)
         out[("server", "clusters_raw")] = Place("bytes", clusters.file_offset, size=clusters.size)
+        if wrl.server is not None and wrl.server.clusters:  # ``72``
+            _cluster_places(view, clusters, out)
         for k in range(4):
             out[("server", "navigation_powers", k)] = Place("num", base + 0x58 + 4 * k, "i")
         script_at, seed_at = (0x74, 0x78) if wrl.build != "ps3" else (0x68, 0x6C)
         out[("server", "script")] = Place("link", base + script_at, "i", group_by_id(35).extension)
         out[("server", "seed")] = Place("num", base + seed_at, "i")
     return out
+
+
+def _group_places(view: ByteView, at: int, prefix: tuple, out: dict) -> None:
+    """``72``: a sub-scene group of 32 bytes; its entry and label counts follow the lists."""
+    out[prefix + ("condition",)] = Place("link", at, "i", "cnd")
+    out[prefix + ("count",)] = Place("num", at + 4, "i")
+    entries = view.pair(at + 0x18)
+    for k in range(entries.size // world.SUB_ENTRY_SIZE):
+        ea = entries.file_offset + k * world.SUB_ENTRY_SIZE
+        out[prefix + ("entries", k, "scene")] = Place("link", ea, "i", "scn")
+        out[prefix + ("entries", k, "weight")] = Place("num", ea + 4, "i")
+        labels = view.pair(ea + 0x18)
+        for j in range(labels.size // world.LABEL_SIZE):
+            la = labels.file_offset + j * world.LABEL_SIZE
+            out[prefix + ("entries", k, "labels", j, "label")] = Place("num", la, "i")
+            out[prefix + ("entries", k, "labels", j, "weight")] = Place("num", la + 4, "i")
+
+
+def _cluster_places(view: ByteView, clusters: Pair, out: dict) -> None:
+    """``72``: the scene clusters of 184 bytes each."""
+    for c in range(clusters.size // world.CLUSTER_SIZE):
+        at = clusters.file_offset + c * world.CLUSTER_SIZE
+        prefix = ("server", "clusters", c)
+        out[prefix + ("name",)] = Place("string", at, size=world.CLUSTER_NAME)
+        out[prefix + ("cluster_id",)] = Place("num", at + 0x80, "i")
+        groups = view.pair(at + 0x90)
+        for g in range(groups.size // world.GROUP_SIZE):
+            _group_places(view, groups.file_offset + g * world.GROUP_SIZE, prefix + ("groups", g), out)
+        _group_places(view, at + 0x98, prefix + ("default",), out)
 
 
 def _ext_of(name: str, fallback: str) -> str:

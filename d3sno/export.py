@@ -422,6 +422,19 @@ def _identity(q) -> bool:
     return q[0] == 0 and q[1] == 0 and q[2] == 0
 
 
+def _group_json(group: world.SubSceneGroup) -> dict:
+    """``72``: a sub-scene group: its condition, how many slots it fills and its weighted scenes."""
+    return {"condition": _link(world.CONDITION_GROUP, group.condition), "count": group.count,
+            "entries": [{"scene": _link(world.SCENE_GROUP, e.scene), "weight": e.weight,
+                         "labels": [{"label": l.label, "weight": l.weight} for l in e.labels]}
+                        for e in group.entries]}
+
+
+def _clusters_json(clusters: list) -> list:
+    return [{"name": c.name, "cluster_id": c.cluster_id, "groups": [_group_json(g) for g in c.groups],
+             "default": _group_json(c.default)} for c in clusters]
+
+
 def _world_json(data: bytes, build: str, scenes, sets) -> tuple[dict, list]:
     """The world, its generator blocks as stored and the layout of ``lay_out_world``; the list
     names the scenes and marker sets that the selected archives do not hold."""
@@ -432,7 +445,8 @@ def _world_json(data: bytes, build: str, scenes, sets) -> tuple[dict, list]:
         server = {"generators": plain(s.generators),
                   "scene_lists": [[_entry_json(e) for e in entries] for entries in s.scene_lists],
                   "next_cluster_id": s.next_cluster_id, "cluster_count": s.cluster_count,
-                  "clusters_raw": plain(s.clusters_raw), "navigation_powers": list(s.navigation_powers),
+                  "clusters_raw": plain(s.clusters_raw), "clusters": _clusters_json(s.clusters),
+                  "navigation_powers": list(s.navigation_powers),
                   "script": _link(35, s.script_handle), "seed": s.seed}
     wanted = {e.handle for e in wrl.scene_entries}
     scene_map = {h: scenes(h) for h in sorted(wanted)}
