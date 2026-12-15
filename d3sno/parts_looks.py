@@ -5,7 +5,8 @@ x360 +0x5C) and its decoded fields, and the sub-object's material and sub-object
 name instead (``szName``): it writes ``name`` and none of the bit fields.
 
 AP2: ``app_json`` is ``data/app/<handle>.json``: the look table (``dwLookHash``) and, per material, one entry per look
-with the per-look record's ``dwFlags``, its bit 0 as ``visible``, and every texture slot of that look's block.
+with the per-look record's ``dwFlags``, its bit 0 as ``visible``, the block's shader map and every texture slot of
+that look's block, with its animation block read (``73`` CH6, stage 49).
 
 AP3: ``actor_looks`` is the actor JSON's ``looks``: ``arActorLooks`` as (hash, weight), in stored order.
 
@@ -43,10 +44,24 @@ def part_json(app, sub) -> dict:
     return out
 
 
+def _texture_json(slot, order: str) -> dict:
+    """AP2: a texture slot of a look; ``73`` CH6: with its animation block, when it has one, read as for particles
+    (``70`` PA7: the 36 words, UV scale, UV start and speed per second, rotation, frames)."""
+    from .export import _link
+    from .particle import texture_block
+
+    out = {"type": slot.type, "texture": _link(44, slot.handle)}
+    if slot.animation_raw:
+        out["animation"] = texture_block(slot.animation_raw, order)
+    return out
+
+
 def app_json(app) -> dict:
     """AP2: the looks and the materials' per-look flags, visibility and textures."""
+    from .binary import build_order
     from .export import _header, _link
 
+    order = build_order(app.build)
     data = app.material_data
     materials = []
     for material in data.materials:
@@ -54,8 +69,8 @@ def app_json(app) -> dict:
         for index, (block, _) in enumerate(material.per_look):
             flags = material.flags[index] if index < len(material.flags) else 0
             looks.append({"index": index, "flags": flags, "visible": bool(flags >> VISIBLE_BIT & 1),
-                          "textures": [{"type": slot.type, "texture": _link(44, slot.handle)}
-                                       for slot in block.textures]})
+                          "shader_map": _link(36, block.shader_map),  # ``73`` CH6
+                          "textures": [_texture_json(slot, order) for slot in block.textures]})
         materials.append({"hash": material.hash & 0xFFFFFFFF, "looks": looks})
     from .hardpoints import hardpoints_json
 

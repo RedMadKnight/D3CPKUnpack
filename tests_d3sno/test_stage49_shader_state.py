@@ -124,6 +124,31 @@ class ProgramInterface(unittest.TestCase):
             SH.read_shader(shader_file("ps3", [[1]], [1, 1]), "ps3"))["passes"][0])
 
 
+class LookTextures(unittest.TestCase):
+    def test_animation_block_read(self):
+        from types import SimpleNamespace
+
+        from d3sno import parts_looks as PL
+
+        for order in "<>":
+            with self.subTest(order=order):
+                words = [0] * 36
+                words[0], words[26] = 2, 1
+                raw = bytearray(struct.pack(order + "36I", *words))
+                for k, value in ((1, 0.5), (6, 1.0), (11, 1.0), (16, 1.0), (21, 1 / 30)):
+                    struct.pack_into(order + "f", raw, 4 * k, value)
+                slot = SimpleNamespace(type=14, handle=37807, animation_raw=bytes(raw))
+                entry = PL._texture_json(slot, order)
+                self.assertEqual((entry["type"], entry["texture"]), (14, {"group": "tex", "handle": 37807}))
+                block = entry["animation"]
+                self.assertEqual((block["mode"], block["uv_scale"]), (2, [0.5, 1.0]))
+                self.assertAlmostEqual(block["uv"]["speed_per_s"][1], 2.0, places=5)
+                self.assertEqual(block["uv"]["speed_per_s"][0], 0.0)
+                self.assertIs(block["uv"]["clamp"], True)
+                self.assertNotIn("animation", PL._texture_json(
+                    SimpleNamespace(type=1, handle=5, animation_raw=b""), order))
+
+
 class Command(unittest.TestCase):
     def test_shader_command(self):
         data = charge_like("switch", [switch_program(VERTEX_NAMES), switch_program(PIXEL_NAMES)])

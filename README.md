@@ -1877,7 +1877,10 @@ the names of what the program uses as text: `shader.program_interface(program)` 
 the inputs (`in_*` streams of a vertex program, `vs_*` interpolated values of a pixel
 program), the outputs and the samplers; PS3 and Xbox 360 records have no names.
 `shader.shader_summary(shader)` and `d3sno shader FILE [--json]` print every pass with
-its render state, texture stages and program interfaces. Over the 1,564 Switch shaders,
+its render state, texture stages and program interfaces. The appearance JSON of the
+export (`data/app/<handle>.json`) also gives each look's shader map and, per texture
+slot, its animation block read as for particles (UV scale, start, speed per second,
+clamp flag, rotation, frames). Over the 1,564 Switch shaders,
 shaders named `additive` blend (source alpha, one) and shaders named `transparent`
 (source alpha, inverse source alpha).
 

@@ -126,10 +126,15 @@ class Looks(unittest.TestCase):
                                  [(0, 1, True), (1, 1, True), (2, 3, True)])
                 self.assertEqual([(l["flags"], l["visible"]) for l in second["looks"]],
                                  [(2, False), (1, True), (0, False)])
-                self.assertEqual(first["looks"][1]["textures"], [{"type": 1, "texture": {"group": "tex",
+                def plain_slots(look):  # stage 49 adds each slot's animation block reading
+                    return [{k: v for k, v in t.items() if k != "animation"} for t in look["textures"]]
+
+                self.assertEqual(plain_slots(first["looks"][1]), [{"type": 1, "texture": {"group": "tex",
                                                                                          "handle": TEX_A}},
                                                                  {"type": 3, "texture": None}])
-                self.assertEqual(second["looks"][2]["textures"], [{"type": 1, "texture": None}])
+                self.assertEqual(plain_slots(second["looks"][2]), [{"type": 1, "texture": None}])
+                self.assertEqual(first["looks"][1]["textures"][0]["animation"]["bytes"], 4)  # the builder's "anim"
+                self.assertEqual(first["looks"][0]["shader_map"], {"group": "shm", "handle": 77})
                 self.assertEqual(document["header"]["byte_order"], "big" if order == ">" else "little")
 
     def test_flags_read(self):
