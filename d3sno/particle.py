@@ -37,6 +37,7 @@ NONE_WORD = 0xFFFFFFFF
 # PA4: the unnamed word that equals the number of events (Switch 0x2B4; PS3 0x2CC, checked on all 12,681 files)
 EVENT_COUNT_WORDS = {"switch": "0x02B4", "ps3": "0x02CC"}
 INFINITE_BIT = 0  # PA4: dwFlags bit 0, infinite duration
+MAX_KIND = 10
 KIND_NAMES = {0: "cards", 1: "mesh"}  # PA4: eType 0 camera cards, 1 mesh particles; 2-10 have no names (PA10.6)
 
 # Node value kinds: how a stored value is read (PS3 words, PA8) and converted (PA1).
@@ -110,6 +111,10 @@ PS3_SLOTS = {"slot@1E0": "pathInitialSourceRelativeVelocity_Console",
              "slot@250": "pathMotionCylinderRadialPos_Console", "slot@268": "pathMotionSphereRadialPos_Console",
              "slot@2A8": "pathMotionAttractorVel_Console"}
 PS3_RENAMED = {"pathMotionCylinderAxis": "pathMotionSphereRadialVel_Console"}
+# PA11: render view key -> the game's own member name (``ParticleDefinition``, ``EmitterParams``,
+# ``ExtendedPath_Console``; the extended ones without the ``_Console`` of d3sno's leaf names)
+OFFICIAL_CURVE_NAMES = {spec[0]: leaf.removesuffix("_Console")
+                        for leaf, spec in {**CURVES, **EXTENDED_CURVES}.items()}
 EMITTER_SHAPES = (("tEmitterParams.pathRadius", "radius"), ("tEmitterParams.pathHeight", "height"),
                   ("tEmitterParams.pathBoxExtents", "box"))
 MATERIAL = "tUberMaterial."
@@ -121,8 +126,54 @@ KEPT = ("flJitterApproachSpeed", "fAttachedToCameraDistanceFactor", "flClutterZO
 # PA7: the 144-byte texture animation block, 36 words; these are integers, the rest floats
 BLOCK_BYTES = 144
 BLOCK_INT_WORDS = frozenset({0, 26, 27, 28, 29, 30, 33, 34, 35})
-BLOCK_UNKNOWN_WORDS = (11, 16, 27, 28)  # PA7 UNKNOWN or unused here (and the matrix's other diagonal)
 BLOCK_MODES = {1: "none", 2: "uv", 3: "flipbook", 5: "mesh_uv_anim", 6: "mesh_uv_anim2"}  # PA7 word 0
+
+# PA11: official names (the game's own debug data; names only, the numbers are this file's PA5, PA7, PA10)
+EMITTER_TYPE_NAMES = {0: "EMIT_UNDEFINED", 1: "EMIT_POINT", 2: "EMIT_LINESEGMENT_DEPRECATED",
+                      3: "EMIT_TRIANGLE_DEPRECATED", 4: "EMIT_SPHERE_SHELL", 5: "EMIT_CYLINDER_SHELL",
+                      6: "EMIT_ACTOR_SUBOBJECT_SHELL", 7: "EMIT_SCENE_SUBOBJECT_SHELL", 8: "EMIT_BOX_SHELL",
+                      9: "EMIT_EVEN_CYLINDER_SHELL", 10: "EMIT_DOME_SHELL",
+                      11: "EMIT_ACTOR_SUBOBJECT_SHELL_SEQUENTIAL"}
+TEXANIM_TYPE_NAMES = {0: "TEXANIMTYPE_NONE", 1: "TEXANIMTYPE_FIXED", 2: "TEXANIMTYPE_TRANSLATION",
+                      3: "TEXANIMTYPE_FRAMEBYFRAME", 4: "TEXANIMTYPE_WORLDREL_CUBEMAP",
+                      5: "TEXANIMTYPE_MAYA_KEYFRAME0", 6: "TEXANIMTYPE_MAYA_KEYFRAME1"}
+TEXANIM_FLAG_NAMES = {0: "TEXANIMFLAG_U_INIT_RAND", 1: "TEXANIMFLAG_V_INIT_RAND", 2: "TEXANIMFLAG_USE_GAME_TIME",
+                      3: "TEXANIMFLAG_CENTER_ROTATION"}
+PLAYBACK_MODE_NAMES = {0: "PLAYBACKMODE_NORMAL", 2: "PLAYBACKMODE_LOOP"}
+# dwFlags ({"value", "names"}: PARTICLE_DEF_*), nFacing ({"value", "name"}: PARTICLE_FACING_*) and the curve
+# distribution (DISTRIBUTION_FUNCTION_*) already carry their names from the generic decoder's enum tables.
+# TexAnimParams, 144 bytes: (official name, first word, word count, "f" float / "i" integer)
+TEXANIM_FIELDS = (("flUTransInitial", 17, "f"), ("flUTransVel", 18, "f"), ("flUTransVelDelta", 19, "f"),
+                  ("flVTransInitial", 20, "f"), ("flVTransVel", 21, "f"), ("flVTransVelDelta", 22, "f"),
+                  ("aRotInitial", 23, "f"), ("aRotVel", 24, "f"), ("aRotVelDelta", 25, "f"),
+                  ("fPinTranslation", 26, "i"), ("fUseObjectValueForU", 27, "i"), ("fUseObjectValueForV", 28, "i"),
+                  ("fScaleUVsToFrame", 29, "i"))
+QUAD_FIELDS = (("min_x", "flShrinkMinX"), ("max_x", "flShrinkMaxX"), ("min_y", "flShrinkMinY"),
+               ("max_y", "flShrinkMaxY"))
+
+
+def _bit_names(value: int, names: dict) -> list:
+    return [names.get(bit, f"bit{bit}") for bit in range(32) if value >> bit & 1]
+
+
+def official_fields(words: list, order: str) -> dict:
+    """PA11: the 36 words of a 144-byte texture block under the game's own field names, as stored (velocities
+    per tick, angles in radians)."""
+    def f(k):
+        return _bits_float(words[k], order)
+
+    def i(k):
+        return _bits_int(words[k], order)
+
+    out = {"eTexAnimType": {"value": i(0), "name": TEXANIM_TYPE_NAMES.get(i(0))},
+           "mTex": [f(k) for k in range(1, 17)]}
+    for name, k, kind in TEXANIM_FIELDS:
+        out[name] = f(k) if kind == "f" else i(k)
+    out["tFrameAnim"] = {"ePlaybackMode": {"value": i(30), "name": PLAYBACK_MODE_NAMES.get(i(30))},
+                         "flFrameRateMin": f(31), "flFrameRateDelta": f(32),
+                         "dwStartFrameMin": i(33), "dwStartFrameDelta": i(34)}
+    out["dwAnimFlags"] = {"value": i(35), "names": _bit_names(i(35), TEXANIM_FLAG_NAMES)}
+    return out
 
 
 # --- small helpers ---------------------------------------------------------------------------------------
@@ -256,6 +307,7 @@ def texture_block(data: bytes, order: str) -> dict:
                    "rate_random_per_s": f(32) * per_s, "loop": i(30) == 2, "frame_scale": bool(i(29))},
         "game_clock": bool(flags & 4),
         "rotate_about_centre": bool(flags & 8),
+        "fields": official_fields(words, order),
     })
     return out
 
@@ -417,6 +469,7 @@ def read_particle(data: bytes, build: str | None = None, names=None) -> dict:
         "infinite": bool(isinstance(flag_value, int) and flag_value >> INFINITE_BIT & 1),
         "flags": flags, "facing": record.get("nFacing"), "bounding_radius": record.get("wdBoundingRadius"),
         "emitter": {"type": record.get("tEmitterParams.eType"),
+                    "type_name": EMITTER_TYPE_NAMES.get(_value(record.get("tEmitterParams.eType"))),
                     "sub_object_hash": record.get("tEmitterParams.dwSubObjectHash"), "shapes": shapes},
         "events": len(events),
         "actor": _kept_link(record.get("snoActor")), "physics": _kept_link(record.get("snoPhysics")),
@@ -425,8 +478,8 @@ def read_particle(data: bytes, build: str | None = None, names=None) -> dict:
                             "at_one": record.get("tSystemDurationScalar.flScalarLerpOne")},
         "kept": {leaf: record[leaf] for leaf in KEPT if leaf in record},
     }
-    if kind not in KIND_NAMES:
-        unknown["kind"] = kind
+    if not (isinstance(kind, int) and 0 <= kind <= MAX_KIND):
+        unknown["kind"] = kind  # PA10.6: 0-10 are handled by the engine (a plain integer, no names exist)
     if record.get("dwMaxSystems"):
         unknown["max_systems"] = record["dwMaxSystems"]
 
@@ -469,15 +522,10 @@ def read_particle(data: bytes, build: str | None = None, names=None) -> dict:
         texture["block_bytes"] = words["bytes"]
         textures.append(texture)
         add_link(f"textures[{i}].texture", entry.get("tMatTex.snoTex"))
-        if len(raw) == BLOCK_BYTES:
-            odd = {f"word{k}": words["words"][k] for k in BLOCK_UNKNOWN_WORDS if words["words"][k]}
-            if odd:
-                unknown.setdefault("textures", {})[str(i)] = odd
 
     # --- quads (PA7) ---
-    quads = [{"min_x": q.get("flShrinkMinX"), "max_x": q.get("flShrinkMaxX"), "min_y": q.get("flShrinkMinY"),
-              "max_y": q.get("flShrinkMaxY")} for q in record.get("ptParticleQuadStructure") or []
-             if isinstance(q, dict)]
+    quads = [{**{short: q.get(name) for short, name in QUAD_FIELDS}, **{name: q.get(name) for _, name in QUAD_FIELDS}}
+             for q in record.get("ptParticleQuadStructure") or [] if isinstance(q, dict)]
 
     # --- curves (PA2) ---
     curves = {}
@@ -488,6 +536,7 @@ def read_particle(data: bytes, build: str | None = None, names=None) -> dict:
         if not leaf_curves:
             return
         curves[key] = _curve(leaf_curves[0], axis, unit, node_kind, build, order)
+        curves[key]["official"] = OFFICIAL_CURVE_NAMES.get(key)
         odd = _curve_words(leaf_curves[0], build)
         if odd:
             curve_words[key] = odd
@@ -505,6 +554,7 @@ def read_particle(data: bytes, build: str | None = None, names=None) -> dict:
             if isinstance(entries, list) and entries and isinstance(entries[0], dict):
                 spec = EXTENDED_CURVES[leaf]
                 curves[spec[0]] = _curve(_ps3_slot_curve(entries[0], spec[3], order), *spec[1:], build, order)
+                curves[spec[0]]["official"] = OFFICIAL_CURVE_NAMES.get(spec[0])
                 if len(entries) > 1:
                     unknown.setdefault("extra_curves", {})[spec[0]] = len(entries) - 1
     extended = record.get(EXTENDED)

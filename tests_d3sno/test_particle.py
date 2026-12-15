@@ -145,6 +145,19 @@ class TextureBlock(unittest.TestCase):
         self.assertEqual(tex["words"][34], 3)
         self.assertEqual(tex["block_bytes"], 144)
         self.assertNotIn("textures", view["unknown"])
+        named = tex["fields"]  # PA11: the official field names, values as stored
+        self.assertEqual(named["eTexAnimType"], {"value": 3, "name": "TEXANIMTYPE_FRAMEBYFRAME"})
+        self.assertEqual((named["mTex"][0], named["mTex"][5], len(named["mTex"])), (0.5, 0.25, 16))
+        self.assertEqual((named["flUTransInitial"], named["fPinTranslation"], named["fScaleUVsToFrame"]),
+                         (0.25, 1, 1))
+        self.assertAlmostEqual(named["flUTransVel"], 1 / 600, places=7)
+        self.assertEqual((named["fUseObjectValueForU"], named["fUseObjectValueForV"]), (0, 0))
+        frame = named["tFrameAnim"]
+        self.assertEqual((frame["ePlaybackMode"], frame["dwStartFrameMin"], frame["dwStartFrameDelta"]),
+                         ({"value": 2, "name": "PLAYBACKMODE_LOOP"}, 1, 3))
+        self.assertAlmostEqual(frame["flFrameRateMin"], 0.4, places=6)
+        self.assertEqual(named["dwAnimFlags"], {"value": 3, "names": ["TEXANIMFLAG_U_INIT_RAND",
+                                                                      "TEXANIMFLAG_V_INIT_RAND"]})
 
     def test_big_endian_and_short_blocks(self):
         raw = bytes(block(">", w0=2, w31=0.4, w34=4))
@@ -153,6 +166,32 @@ class TextureBlock(unittest.TestCase):
         self.assertAlmostEqual(words["frames"]["rate_per_s"], 24.0, places=4)
         short = P.texture_block(bytes(12), "<")
         self.assertEqual(short, {"bytes": 12, "words": [0, 0, 0]})
+
+
+class OfficialNames(unittest.TestCase):
+    """PA11: official names next to the numbers: emitter, flags, facing, quads, curves."""
+
+    def test_names(self):
+        quad = {"flShrinkMinX": 0.5, "flShrinkMaxX": 1.0, "flShrinkMinY": 0.25, "flShrinkMaxY": 0.75}
+        view = P.read_particle(switch_file(**{
+            "tEmitterParams.eType": 4, "nFacing": {"value": 12, "name": "PARTICLE_FACING_FRISBEE"}, "dwFlags": {"value": 1 | 1 << 7 | 1 << 10, "names": [
+                "PARTICLE_DEF_INFINITE_DURATION_BIT", "PARTICLE_DEF_BOTTOM_ALIGNED_BIT",
+                "PARTICLE_DEF_DELETE_PARTICLE_AT_DURATION_END_BIT"]},
+            "ptParticleQuadStructure": [quad],
+            "tEmitterParams.pathRadius": curve([{"min": 1.0, "max": 2.0, "time": 0.0}])}))
+        fields = view["fields"]
+        self.assertEqual(fields["emitter"]["type_name"], "EMIT_SPHERE_SHELL")
+        self.assertEqual(fields["facing"], {"value": 12, "name": "PARTICLE_FACING_FRISBEE"})
+        self.assertEqual(fields["flags"]["names"][1], "PARTICLE_DEF_BOTTOM_ALIGNED_BIT")
+        self.assertEqual(view["curves"]["emitter_radius"]["distribution"], "DISTRIBUTION_FUNCTION_UNIFORM")
+        self.assertEqual(view["quads"], [{"min_x": 0.5, "max_x": 1.0, "min_y": 0.25, "max_y": 0.75, **quad}])
+        self.assertEqual(view["curves"]["emitter_radius"]["official"], "tEmitterParams.pathRadius")
+
+    def test_curve_names(self):
+        self.assertEqual(P.OFFICIAL_CURVE_NAMES["ext_particle_alpha_aux"], "pathParticleAlphaAux")
+        self.assertEqual(P.OFFICIAL_CURVE_NAMES["particle_scale"], "pathParticleScale")
+        ext = [k for k in P.OFFICIAL_CURVE_NAMES if k.startswith("ext_")]
+        self.assertEqual(len(ext), 12)
 
 
 class Blend(unittest.TestCase):
@@ -263,7 +302,8 @@ class Plain(unittest.TestCase):
         view = P.read_particle(data)
         self.assertEqual((view["curves"], view["textures"], view["quads"], view["links"], view["events"]),
                          ({}, [], [], [], []))
-        self.assertEqual(view["fields"]["emitter"], {"type": 0, "sub_object_hash": 0, "shapes": []})
+        self.assertEqual(view["fields"]["emitter"], {"type": 0, "type_name": "EMIT_UNDEFINED", "sub_object_hash": 0,
+                                                    "shapes": []})
         self.assertIsNone(view["material"]["shader_map"])
         self.assertEqual(view["fields"]["duration_s"], 0.0)
         self.assertFalse(view["fields"]["infinite"])
@@ -273,7 +313,9 @@ class Plain(unittest.TestCase):
         view = P.read_particle(switch_file(eType=7, snoActor={"group": "acr", "handle": ACTOR},
                                            **{"tEmitterParams.pathRadius": curve([{"min": 1.0, "max": 2.0,
                                                                                    "time": 0.0}])}))
-        self.assertEqual((view["kind"], view["kind_name"], view["unknown"]["kind"]), (7, None, 7))
+        self.assertEqual((view["kind"], view["kind_name"]), (7, None))
+        self.assertNotIn("kind", view["unknown"])  # PA10.6: a plain integer the engine handles
+        self.assertEqual(P.read_particle(switch_file(eType=11))["unknown"]["kind"], 11)
         self.assertEqual(view["fields"]["actor"], {"group": "acr", "handle": ACTOR})
         self.assertEqual(view["fields"]["emitter"]["shapes"], ["radius"])
         self.assertEqual(view["curves"]["emitter_radius"]["axis"], "system")
