@@ -161,6 +161,18 @@ class Commands(unittest.TestCase):
         code, _, _ = run("strings", path, "--label", "Nope")
         self.assertEqual(code, 1)
 
+    def test_runes(self):
+        rows = [(hash33(f"NameRune_{x}#Foo_Bar"), f"R{x}".encode()) for x in "EDCBA"]
+        path = self.write("r.stl", B.build_stl("switch", rows))
+        code, out, _ = run("runes", path, "--power", "Foo_Bar")
+        self.assertEqual((code, out.strip()), (0, "Foo_Bar: RA | RB | RC | RD | RE"))
+        code, out, _ = run("runes", path, "--power", "Foo_Bar", "--json")
+        self.assertEqual(json.loads(out), [{"power": "Foo_Bar", "runes": ["RA", "RB", "RC", "RD", "RE"]}])
+        code, _, _ = run("runes", path, "--power", "Nope")
+        self.assertEqual(code, 1)
+        code, _, _ = run("runes", path)
+        self.assertEqual(code, 2)
+
     def test_balance(self):
         code, out, _ = run("balance", "--gbid", "axe")
         self.assertEqual(out.strip(), "109694")

@@ -77,6 +77,42 @@ def lookup_power(strings: StringList, power: str, part: str = "name") -> str | N
     return lookup(strings, f"{power}_{part}")
 
 
+RUNE_LETTERS = "ABCDE"
+
+
+def rune_label(power: str, letter: str) -> str:
+    """The label of a rune name in ``AttributeDescriptions.stl``: ``NameRune_<letter>#<power>``.
+
+    ``power`` is the Power SNO name exactly as the CoreTOC spells it (``Monk_FistsofThunder``,
+    not ``Monk_FistsOfThunder``): the label hash is case-sensitive.
+    """
+    if letter not in RUNE_LETTERS:
+        raise FormatError(f"rune letter {letter!r}")
+    return f"NameRune_{letter}#{power}"
+
+
+def lookup_runes(strings: StringList, power: str, override: StringList | None = None) -> list:
+    """The five rune names of a power, rune A to E; ``None`` where a label is missing.
+
+    The file stores the five in the order E, D, C, B, A (the label hashes fall by 33**len("#" +
+    power) from one to the next), so the order in the file is not the rune order.
+    """
+    return [lookup(strings, rune_label(power, letter), override) for letter in RUNE_LETTERS]
+
+
+def rune_table(strings: StringList, powers) -> dict:
+    """Rune names per power for every power with at least one: ``powers`` is an iterable of
+    names, or of (handle, name) pairs such as the Power entries of a CoreTOC, and the key is
+    what was given."""
+    table = {}
+    for item in powers:
+        name = item[1] if isinstance(item, tuple) else item
+        runes = lookup_runes(strings, name)
+        if any(rune is not None for rune in runes):
+            table[item] = runes
+    return table
+
+
 def gender_suffix(gender) -> str:
     """Gender 0 is ``M``, 1 is ``F``, anything else is empty."""
     return {0: "M", 1: "F"}.get(gender, "") if isinstance(gender, int) else gender

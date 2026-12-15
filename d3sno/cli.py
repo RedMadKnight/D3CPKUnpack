@@ -307,6 +307,47 @@ def cmd_strings(args) -> int:
     return 0
 
 
+def cmd_runes(args) -> int:
+    """The five rune names (A to E) per power, from ``AttributeDescriptions.stl``."""
+    import json
+
+    from .sno import group_by_extension
+
+    strings = text.parse_string_list(_read(args.file), args.build)
+    if args.toc:
+        toc = index.parse_core_toc(_read(args.toc))
+        powers = [(e.handle, e.name) for e in toc.entries if e.group == group_by_extension("pow").id]
+    else:
+        powers = []
+    if args.power:
+        wanted = []
+        for power in args.power:
+            found = [p for p in powers if str(p[0]) == power or p[1].lower() == power.lower()]
+            if not found and not power.isdigit():
+                found = [power]
+            if not found:
+                _print(f"{power}: not in the CoreTOC")
+                return 1
+            wanted.extend(found)
+        powers = wanted
+    elif not powers:
+        _print("give --toc, or --power with a name")
+        return 2
+    table = text.rune_table(strings, powers)
+    if args.json:
+        rows = [
+            {"sno": key[0], "power": key[1], "runes": runes} if isinstance(key, tuple)
+            else {"power": key, "runes": runes}
+            for key, runes in table.items()
+        ]
+        _print(json.dumps(rows, ensure_ascii=False, indent=1))
+        return 0
+    for key, runes in table.items():
+        head = f"{key[0]} {key[1]}" if isinstance(key, tuple) else key
+        _print(head + ": " + " | ".join("-" if r is None else r for r in runes))
+    return 0 if table else 1
+
+
 def cmd_achievements(args) -> int:
     """Stage 44: an ``.achu`` file to its view (JSON), or a view back to an ``.achu`` file."""
     import json
@@ -1063,6 +1104,12 @@ def make_parser() -> argparse.ArgumentParser:
     sub = add("strings", cmd_strings)
     sub.add_argument("file")
     sub.add_argument("--label", help="print the text of this label")
+    add_build(sub)
+    sub = add("runes", cmd_runes)
+    sub.add_argument("file", help="StringList\\AttributeDescriptions.stl of one locale")
+    sub.add_argument("--toc", help="CoreTOC.dat: every Power with rune names, with its SNO handle")
+    sub.add_argument("--power", action="append", help="a Power name or SNO handle; repeat for more")
+    sub.add_argument("--json", action="store_true", help="print JSON rows")
     add_build(sub)
     sub = add("balance", cmd_balance)
     sub.add_argument("file", nargs="?")

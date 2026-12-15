@@ -162,3 +162,41 @@ class Declension(unittest.TestCase):
     def test_not_utf8(self):
         with self.assertRaises(FormatError):
             T.parse_declension(b"\xFF\tb\tc")
+
+
+class RuneNames(unittest.TestCase):
+    """Stage 48: rune names live under ``NameRune_<letter>#<power>``, stored E to A."""
+
+    def rows(self, power):
+        return [(f"NameRune_{letter}#{power}", f"{power} {letter}") for letter in "EDCBA"]
+
+    def test_letters_in_rune_order(self):
+        read = strings(self.rows("Monk_FistsofThunder"))
+        self.assertEqual(
+            T.lookup_runes(read, "Monk_FistsofThunder"),
+            [f"Monk_FistsofThunder {letter}" for letter in "ABCDE"],
+        )
+
+    def test_stored_hashes_fall_by_a_power_of_33(self):
+        power = "Monk_FistsofThunder"
+        read = strings(self.rows(power))
+        hashes = [e.label_hash for e in read.entries]
+        step = pow(33, len("#" + power), 1 << 32)
+        for earlier, later in zip(hashes, hashes[1:]):
+            self.assertEqual((earlier - later) % (1 << 32), step)
+
+    def test_case_matters_and_missing_is_none(self):
+        read = strings(self.rows("Monk_FistsofThunder")[:4])
+        self.assertEqual(T.lookup_runes(read, "Monk_FistsOfThunder"), [None] * 5)
+        self.assertEqual(T.lookup_runes(read, "Monk_FistsofThunder")[0], None)
+
+    def test_table_keeps_keys_and_skips_powers_without_runes(self):
+        read = strings(self.rows("A_Power") + [("NameRune_A#B_Power", "")])
+        table = T.rune_table(read, [(1, "A_Power"), (2, "B_Power"), (3, "C_Power")])
+        self.assertEqual(sorted(table), [(1, "A_Power"), (2, "B_Power")])
+        self.assertEqual(table[(2, "B_Power")], ["", None, None, None, None])
+        self.assertEqual(list(T.rune_table(read, ["A_Power"])), ["A_Power"])
+
+    def test_bad_letter(self):
+        with self.assertRaises(FormatError):
+            T.rune_label("X", "F")
