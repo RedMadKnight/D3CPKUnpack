@@ -118,7 +118,8 @@ KEPT = ("flJitterApproachSpeed", "fAttachedToCameraDistanceFactor", "flClutterZO
 # PA7: the 144-byte texture animation block, 36 words; these are integers, the rest floats
 BLOCK_BYTES = 144
 BLOCK_INT_WORDS = frozenset({0, 26, 27, 28, 29, 30, 33, 34, 35})
-BLOCK_UNKNOWN_WORDS = (11, 16, 17, 20, 23, 26, 29, 30, 35)  # PA7 UNKNOWN (and the matrix's other diagonal)
+BLOCK_UNKNOWN_WORDS = (11, 16, 27, 28, 29)  # PA7 UNKNOWN or unused here (and the matrix's other diagonal)
+BLOCK_MODES = {1: "none", 2: "uv", 3: "flipbook", 5: "mesh_uv_anim", 6: "mesh_uv_anim2"}  # PA7 word 0
 
 
 # --- small helpers ---------------------------------------------------------------------------------------
@@ -222,7 +223,7 @@ def blend_tokens(name: str | None) -> dict:
 
 def texture_block(data: bytes, order: str) -> dict:
     """PA7: the words of a texture's animation block. A 144-byte block gives its 36 words (unsigned, as stored)
-    and their reading: mode, UV scale, scroll and rotation per second, the flipbook frames. Another length
+    and their reading: mode, UV scale, UV start and scroll, rotation, the flipbook frames. Another length
     gives only its words (or none)."""
     data = bytes(data)
     count = len(data) // 4
@@ -238,13 +239,19 @@ def texture_block(data: bytes, order: str) -> dict:
         return _bits_int(words[k], order)
 
     per_s = float(TICKS_PER_SECOND)
+    flags = i(35)
     out.update({
         "mode": i(0),
+        "mode_name": BLOCK_MODES.get(i(0)),
         "uv_scale": [f(1), f(6)],
-        "scroll_per_s": {"min": [f(18) * per_s, f(19) * per_s], "max": [f(21) * per_s, f(22) * per_s]},
-        "rotation_per_s": [f(24) * per_s, f(25) * per_s],
-        "frames": {"first": i(33), "last": i(34), "rate_per_s": f(31) * per_s,
-                   "rate_random_per_s": f(32) * per_s},
+        "uv": {"start": [f(17), f(20)], "random_start": [bool(flags & 1), bool(flags & 2)],
+               "speed_per_s": [f(18) * per_s, f(21) * per_s],
+               "speed_random_per_s": [f(19) * per_s, f(22) * per_s],
+               "clamp": bool(i(26))},
+        "rotation": {"start": f(23), "speed_per_s": f(24) * per_s, "speed_random_per_s": f(25) * per_s},
+        "frames": {"start": i(33), "start_random": i(34), "rate_per_s": f(31) * per_s,
+                   "rate_random_per_s": f(32) * per_s, "loop": i(30) == 2},
+        "game_clock": bool(flags & 4),
     })
     return out
 

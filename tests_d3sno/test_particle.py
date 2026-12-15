@@ -121,32 +121,35 @@ class TextureBlock(unittest.TestCase):
     """PA7: the 144-byte block read as 36 words: scroll, rotation and the flipbook."""
 
     def test_words(self):
-        raw = block(w0=3, w1=0.5, w6=0.25, w18=1 / 600, w19=-1 / 300, w21=0.25 / 60, w22=0.5 / 60,
-                    w24=0.001745, w31=0.4, w32=0.1, w33=1, w34=3, w35=3)
+        raw = block(w0=3, w1=0.5, w6=0.25, w17=0.25, w18=1 / 600, w19=-1 / 300, w21=0.25 / 60, w22=0.5 / 60,
+                    w23=0.5, w24=0.001745, w26=1, w29=1, w30=2, w31=0.4, w32=0.1, w33=1, w34=3, w35=3)
         entry = {"eShaderTex": {"value": 1}, "tMatTex.snoTex": {"group": "tex", "handle": TEX},
                  "tMatTex.pTexAnimCompParams": raw}
         view = P.read_particle(switch_file(**{"tUberMaterial.ptMatTexList": [entry]}))
         tex = view["textures"][0]
         self.assertEqual((tex["slot"], tex["slot_name"], tex["texture"]), (1, E.enum_names("ShaderTex")[1],
                                                                           {"group": "tex", "handle": TEX}))
-        self.assertEqual((tex["mode"], tex["uv_scale"]), (3, [0.5, 0.25]))
-        scroll = tex["scroll_per_s"]
-        for got, want in zip(scroll["min"] + scroll["max"] + tex["rotation_per_s"],
-                             [0.1, -0.2, 0.25, 0.5, 0.1047, 0.0]):
+        self.assertEqual((tex["mode"], tex["mode_name"], tex["uv_scale"]), (3, "flipbook", [0.5, 0.25]))
+        uv, rotation = tex["uv"], tex["rotation"]
+        self.assertEqual((uv["start"], uv["random_start"], uv["clamp"]), ([0.25, 0.0], [True, True], True))
+        for got, want in zip(uv["speed_per_s"] + uv["speed_random_per_s"] + [rotation["start"],
+                             rotation["speed_per_s"], rotation["speed_random_per_s"]],
+                             [0.1, 0.25, -0.2, 0.5, 0.5, 0.1047, 0.0]):
             self.assertAlmostEqual(got, want, places=5)
+        self.assertFalse(tex["game_clock"])
         frames = tex["frames"]
-        self.assertEqual((frames["first"], frames["last"]), (1, 3))
+        self.assertEqual((frames["start"], frames["start_random"], frames["loop"]), (1, 3, True))
         self.assertAlmostEqual(frames["rate_per_s"], 24.0, places=4)  # 0.4 frames per tick
         self.assertAlmostEqual(frames["rate_random_per_s"], 6.0, places=4)
         self.assertEqual(len(tex["words"]), 36)
         self.assertEqual(tex["words"][34], 3)
         self.assertEqual(tex["block_bytes"], 144)
-        self.assertEqual(view["unknown"]["textures"], {"0": {"word35": 3}})
+        self.assertEqual(view["unknown"]["textures"], {"0": {"word29": 1}})
 
     def test_big_endian_and_short_blocks(self):
         raw = bytes(block(">", w0=2, w31=0.4, w34=4))
         words = P.texture_block(raw, ">")
-        self.assertEqual((words["mode"], words["frames"]["last"], words["words"][34]), (2, 4, 4))
+        self.assertEqual((words["mode"], words["frames"]["start_random"], words["words"][34]), (2, 4, 4))
         self.assertAlmostEqual(words["frames"]["rate_per_s"], 24.0, places=4)
         short = P.texture_block(bytes(12), "<")
         self.assertEqual(short, {"bytes": 12, "words": [0, 0, 0]})
@@ -309,7 +312,7 @@ class Export(unittest.TestCase):
                                          {"path": "textures[0].texture", "group": "tex", "handle": TEX}])
         self.assertEqual((view["material"]["shader_map_name"], view["material"]["blend"]),
                          ("particle_additive_am4x", "additive"))
-        self.assertEqual(view["textures"][0]["frames"]["last"], 3)
+        self.assertEqual(view["textures"][0]["frames"]["start_random"], 3)
         paths = {e["path"] for e in result.manifest["entries"] if e["group"] == "prt"}
         self.assertEqual(paths, {f"data/prt/{PRT}.json", f"data/particle/{PRT}.json"})
 

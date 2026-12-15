@@ -149,7 +149,7 @@ class Trail(unittest.TestCase):
             self.assertEqual([t["slot_name"] for t in view["textures"]], ["SHADERTEX_DIFFUSE", "SHADERTEX_ALPHA"])
             self.assertEqual(view["textures"][0]["texture"], {"group": "tex", "handle": TEX})
             self.assertIsNone(view["textures"][1]["texture"])
-            self.assertAlmostEqual(view["textures"][0]["block"]["scroll_per_s"]["min"][0], 1.0, places=5)
+            self.assertAlmostEqual(view["textures"][0]["block"]["uv"]["speed_per_s"][0], 1.0, places=5)
             self.assertEqual([link["path"] for link in view["links"]], ["material.shader_map", "textures[0].texture"])
 
     def test_ps3_colour_intensity(self):
