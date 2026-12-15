@@ -249,7 +249,7 @@ class Refusals(Exported):
         self.refused(self.root / "o2", game=self.root / "nowhere")
 
     def test_options(self):
-        self.refused(self.root / "o", groups="tex,pow")
+        self.refused(self.root / "o", groups="tex,scr")  # stage 50: pow is exported now
         self.refused(self.root / "o", build="ps3")  # the archives say switch
         self.refused(self.root / "o", archives=["Act9*"])
         self.assertFalse((self.root / "o").exists())

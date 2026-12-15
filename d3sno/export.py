@@ -56,7 +56,8 @@ SELECT_GROUPS = ("acr", "ans", "app", "ani", "mat", "tex")  # ``64`` ES1: the de
 # meshes before the animations that need them).
 # ``55`` W23-7: the 31 effect groups follow, part of the default selection
 # ``63`` AK1: ``ans`` is an export group (it was read only)
-EXPORT_GROUPS = ("tex", "app", "ani", "acr", "ans", "mon", "mat", "scn", "wrl", "lvl", "mrk", "phm", "stl", "lor") + effects.GROUPS
+EXPORT_GROUPS = ("tex", "app", "ani", "acr", "ans", "mon", "mat", "scn", "wrl", "lvl", "mrk", "phm", "stl", "lor",
+                 "pow") + effects.GROUPS  # stage 50: powers, as their script events (``power_events``)
 REASONS = ("parse_error", "not_decoded", "missing_dependency", "filtered", "unsupported_build",
            "duplicate_differs") + effects.FINDINGS  # ``55`` W23-2 to W23-5: findings on exported files
 OPEN = "open"
@@ -303,6 +304,15 @@ def _actor_json(data: bytes, build: str) -> dict:
 
 
 ANIM_TAG_TABLE = "anim"  # ``63`` AK2: the tag names of an anim set (``15`` rule 1)
+
+
+def _power_json(data: bytes, build: str) -> dict:
+    """Stage 50: a power's script events (``power_events.read_events``)."""
+    from .power import parse_power
+    from .power_events import power_events
+
+    pow_file = parse_power(data, build)
+    return {"header": _header(pow_file.header), "build": pow_file.build, "events": power_events(pow_file)}
 
 
 def _anim_record(record: TagRecord) -> dict:
@@ -1266,6 +1276,8 @@ class _Run:
         for ext in effects.GROUPS:  # ``55`` W23-7
             for item in self.items_of(ext):
                 self.export_item(item, self.job_effect)
+        for item in self.items_of("pow"):  # stage 50
+            self.export_item(item, self.json_job(lambda d, b, i: _power_json(d, b)))
 
     def ui_view_outputs(self, item: _Item) -> list:
         """Stage 36: ``data/dialog/<handle>.json`` for a UI dialog, ``data/font/<handle>.json`` and each glyph texture

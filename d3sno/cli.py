@@ -165,6 +165,13 @@ def cmd_prefetch(args) -> int:
 
 def cmd_power(args) -> int:
     pow_file = power.parse_power(_read(args.file), args.build)
+    if args.events:  # stage 50: handlers, buff events and dispatcher, as JSON
+        import json
+
+        from .power_events import power_events
+
+        _print(json.dumps(power_events(pow_file), indent=1))
+        return 0
     _print(f"build {pow_file.build}, version {pow_file.header.version}, "
            f"handle {pow_file.header.handle}")
     _print(f"powerBits 0x{pow_file.power_bits:X}: {', '.join(pow_file.power_bit_names())}")
@@ -1096,6 +1103,8 @@ def make_parser() -> argparse.ArgumentParser:
     sub = add("power", cmd_power)
     sub.add_argument("file")
     sub.add_argument("--disasm", action="store_true")
+    sub.add_argument("--events", action="store_true",
+                     help="print the script's handlers, buff events and dispatcher as JSON (stage 50)")
     add_build(sub)
     sub = add("achievements", cmd_achievements)  # stage 44
     sub.add_argument("file", help="an .achu file (written as its view) or a view JSON (written as an .achu file)")
