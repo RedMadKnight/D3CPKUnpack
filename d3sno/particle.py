@@ -118,7 +118,7 @@ KEPT = ("flJitterApproachSpeed", "fAttachedToCameraDistanceFactor", "flClutterZO
 # PA7: the 144-byte texture animation block, 36 words; these are integers, the rest floats
 BLOCK_BYTES = 144
 BLOCK_INT_WORDS = frozenset({0, 26, 27, 28, 29, 30, 33, 34, 35})
-BLOCK_UNKNOWN_WORDS = (11, 16, 27, 28, 29)  # PA7 UNKNOWN or unused here (and the matrix's other diagonal)
+BLOCK_UNKNOWN_WORDS = (11, 16, 27, 28)  # PA7 UNKNOWN or unused here (and the matrix's other diagonal)
 BLOCK_MODES = {1: "none", 2: "uv", 3: "flipbook", 5: "mesh_uv_anim", 6: "mesh_uv_anim2"}  # PA7 word 0
 
 
@@ -250,8 +250,9 @@ def texture_block(data: bytes, order: str) -> dict:
                "clamp": bool(i(26))},
         "rotation": {"start": f(23), "speed_per_s": f(24) * per_s, "speed_random_per_s": f(25) * per_s},
         "frames": {"start": i(33), "start_random": i(34), "rate_per_s": f(31) * per_s,
-                   "rate_random_per_s": f(32) * per_s, "loop": i(30) == 2},
+                   "rate_random_per_s": f(32) * per_s, "loop": i(30) == 2, "frame_scale": bool(i(29))},
         "game_clock": bool(flags & 4),
+        "rotate_about_centre": bool(flags & 8),
     })
     return out
 

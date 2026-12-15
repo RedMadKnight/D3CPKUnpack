@@ -136,15 +136,15 @@ class TextureBlock(unittest.TestCase):
                              rotation["speed_per_s"], rotation["speed_random_per_s"]],
                              [0.1, 0.25, -0.2, 0.5, 0.5, 0.1047, 0.0]):
             self.assertAlmostEqual(got, want, places=5)
-        self.assertFalse(tex["game_clock"])
+        self.assertEqual((tex["game_clock"], tex["rotate_about_centre"]), (False, False))
         frames = tex["frames"]
-        self.assertEqual((frames["start"], frames["start_random"], frames["loop"]), (1, 3, True))
+        self.assertEqual((frames["start"], frames["start_random"], frames["loop"], frames["frame_scale"]), (1, 3, True, True))
         self.assertAlmostEqual(frames["rate_per_s"], 24.0, places=4)  # 0.4 frames per tick
         self.assertAlmostEqual(frames["rate_random_per_s"], 6.0, places=4)
         self.assertEqual(len(tex["words"]), 36)
         self.assertEqual(tex["words"][34], 3)
         self.assertEqual(tex["block_bytes"], 144)
-        self.assertEqual(view["unknown"]["textures"], {"0": {"word29": 1}})
+        self.assertNotIn("textures", view["unknown"])
 
     def test_big_endian_and_short_blocks(self):
         raw = bytes(block(">", w0=2, w31=0.4, w34=4))
