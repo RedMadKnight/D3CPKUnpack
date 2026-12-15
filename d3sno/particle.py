@@ -29,12 +29,15 @@ GROUP_TEXTURE = 44
 GROUP_ACTOR = 1
 GROUP_PHYSICS = 28
 PS3_SHADER_MAP_WORD = "0x0030"  # PA8: the PS3 shader map is the unnamed word at 0x30 of the top record
-PS3_MATERIAL_WORDS = tuple(f"0x{o:04X}" for o in range(0x34, 0x58, 4))  # PA8, "Not known": 0x34-0x54
+# PA8: PS3 material, words 0x34-0x54: per colour (ambient, diffuse, specular, emissive) one RGBA word (R in the
+# high byte) and one float scale, then the power float. Colour = byte / 255 x scale (Switch equal in 11,875 of 11,881).
+PS3_MATERIAL_WORDS = tuple(f"0x{o:04X}" for o in range(0x34, 0x58, 4))
+PS3_MATERIAL_POWER = "0x0054"
 NONE_WORD = 0xFFFFFFFF
 # PA4: the unnamed word that equals the number of events (Switch 0x2B4; PS3 0x2CC, checked on all 12,681 files)
 EVENT_COUNT_WORDS = {"switch": "0x02B4", "ps3": "0x02CC"}
 INFINITE_BIT = 0  # PA4: dwFlags bit 0, infinite duration
-KIND_NAMES = {0: "cards", 1: "mesh"}  # PA4: eType 0 camera cards, 1 mesh particles; 2-10 UNKNOWN
+KIND_NAMES = {0: "cards", 1: "mesh"}  # PA4: eType 0 camera cards, 1 mesh particles; 2-10 have no names (PA10.6)
 
 # Node value kinds: how a stored value is read (PS3 words, PA8) and converted (PA1).
 # scale: the factor from the stored unit to the render view's unit; width: values per min/max.
@@ -366,6 +369,19 @@ def _curve_words(curve: dict, build: str) -> dict:
 
 # --- the reader (PA9) ------------------------------------------------------------------------------------
 
+def _ps3_material(words: dict) -> dict:
+    """PA8: the PS3 material words as the Switch ``mat`` colours (0..1 floats) and power."""
+    def f32(value):
+        return struct.unpack(">f", struct.pack(">I", value & 0xFFFFFFFF))[0]
+    mat = {}
+    for i, colour in enumerate(MAT_COLOURS):
+        packed = words[PS3_MATERIAL_WORDS[2 * i]]
+        scale = f32(words[PS3_MATERIAL_WORDS[2 * i + 1]])
+        mat[colour.lower()] = [((packed >> shift) & 0xFF) / 255 * scale for shift in (24, 16, 8, 0)]
+    mat["power"] = f32(words[PS3_MATERIAL_POWER])
+    return mat
+
+
 def read_particle(data: bytes, build: str | None = None, names=None) -> dict:
     """PA9: the render view of a particle file. ``names`` (optional) maps ``(group, handle)`` to a name (the
     index names) and gives the shader map's name, from which the blend tokens are read. Raises ``FormatError``
@@ -435,7 +451,9 @@ def read_particle(data: bytes, build: str | None = None, names=None) -> dict:
     add_link("material.shader_map", shader)
     if build == "ps3":
         words = {k: unnamed.pop(k) for k in PS3_MATERIAL_WORDS if k in unnamed}
-        if words:
+        if len(words) == len(PS3_MATERIAL_WORDS) and not stored_mat:
+            material["mat"] = _ps3_material(words)
+        elif words:
             unknown["ps3_material_words"] = words
 
     # --- textures and the flipbook (PA7) ---

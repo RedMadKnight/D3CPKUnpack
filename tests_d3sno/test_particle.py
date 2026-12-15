@@ -227,6 +227,19 @@ class Ps3(unittest.TestCase):
         self.assertIn({"path": "material.shader_map", "group": "shm", "handle": SHM}, view["links"])
         self.assertNotIn("0x0030", view["unknown"].get("unnamed", {}))
 
+    def test_material_words(self):
+        document = self.document()
+        document["record"]["unnamed"].update({
+            "0x0034": 0xFFFFFFFF, "0x0038": word(1.0), "0x003C": 0x80FF0000, "0x0040": word(0.5),
+            "0x0044": 0x000000FF, "0x0048": word(1.0), "0x004C": 0, "0x0050": word(1.0), "0x0054": word(2.0)})
+        view = P.read_particle(E.create(document, "prt"))
+        mat = view["material"]["mat"]
+        self.assertEqual(mat["ambient"], [1.0, 1.0, 1.0, 1.0])
+        self.assertEqual([round(v, 6) for v in mat["diffuse"]], [round(128 / 255 * 0.5, 6), 0.5, 0.0, 0.0])
+        self.assertEqual(mat["specular"], [0.0, 0.0, 0.0, 1.0])
+        self.assertEqual((mat["emissive"], mat["power"]), ([0.0, 0.0, 0.0, 0.0], 2.0))
+        self.assertNotIn("ps3_material_words", view["unknown"])
+
     def test_no_shader_map(self):
         document = self.document()
         document["record"]["unnamed"] = {"0x0030": 0xFFFFFFFF}
