@@ -348,6 +348,38 @@ def cmd_runes(args) -> int:
     return 0 if table else 1
 
 
+def cmd_shader(args) -> int:
+    """``73`` (stage 49): a ``.shd`` file's passes: render order and state, texture stages, program interfaces."""
+    import json
+
+    from . import shader
+
+    parsed = shader.read_shader(_read(args.file), args.build)
+    view = shader.shader_summary(parsed)
+    if args.json:
+        _print(json.dumps(view, indent=1))
+        return 0
+    _print(f"build {view['build']}, flags 0x{view['flags']:X}, {view['pass_count']} passes")
+    for p in view["passes"]:
+        _print(f"pass {p['index']}")
+        state = p.get("render_state")
+        if state is None:
+            _print("  render state: not established on ps3")
+        else:
+            def show(value):
+                return value["name"] or value["value"] if isinstance(value, dict) else value
+            _print("  " + ", ".join(f"{key} {show(value)}" for key, value in state.items()))
+        for k, stage in enumerate(p["stages"]):
+            _print(f"  stage {k}: slot {stage['slot']} {stage['slot_name']}, address "
+                   f"{'/'.join(str(a) for a in stage['address'])}, {stage['filter']}, mip bias {stage['mip_bias']}")
+        for kind, io in p["programs"].items():
+            _print(f"  {kind}: in {' '.join(io['inputs']) or '-'}; out {' '.join(io['outputs']) or '-'}"
+                   + (f"; samplers {' '.join(io['samplers'])}" if io["samplers"] else ""))
+    for problem in view["problems"]:
+        _print(f"problem: {problem}")
+    return 0
+
+
 def cmd_achievements(args) -> int:
     """Stage 44: an ``.achu`` file to its view (JSON), or a view back to an ``.achu`` file."""
     import json
@@ -1110,6 +1142,10 @@ def make_parser() -> argparse.ArgumentParser:
     sub.add_argument("--toc", help="CoreTOC.dat: every Power with rune names, with its SNO handle")
     sub.add_argument("--power", action="append", help="a Power name or SNO handle; repeat for more")
     sub.add_argument("--json", action="store_true", help="print JSON rows")
+    add_build(sub)
+    sub = add("shader", cmd_shader)  # stage 49
+    sub.add_argument("file", help="a .shd file")
+    sub.add_argument("--json", action="store_true", help="print the view as JSON")
     add_build(sub)
     sub = add("balance", cmd_balance)
     sub.add_argument("file", nargs="?")

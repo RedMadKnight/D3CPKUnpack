@@ -23,6 +23,7 @@ GPU programs are not compiled. Pass keys cannot be computed: they are copied wit
 
 from __future__ import annotations
 
+import re
 import struct
 from .binary import fstruct  # ``65`` AM1, AM2: float32 NaNs by their stored bits
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ __all__ = [
     "shader_records", "shader_block", "replace_shader_programs", "sampled_slot_types",
     "read_shader_map", "shader_map_links", "set_shader_map_link", "check_shader_map_links",
     "unused_pass_key", "x360_head_problems", "SWITCH_PROGRAM_MARK",
+    "render_state", "program_interface", "shader_summary", "RENDER_STATE_FIELDS",
 ]
 
 GROUP_SHADERS = 37
@@ -250,6 +252,125 @@ def write_shader(shader: ShaderFile) -> bytes:
 def sampled_slot_types(shader: ShaderFile) -> set[int]:
     """The texture slot types the shader's passes sample (their stage lists)."""
     return {stage.slot_type for p in shader.passes for stage in p.stages}
+
+
+# --- Render state and program interface (``73`` CH2, CH4) -------------------------------------------
+
+# RenderPass.tRenderParams (switch, x360; d3sno's type tables): pass offset, key, kind (enum name, "int",
+# "bool", "float", "byte", "rgba"). ps3: not established, so it is not read.
+RENDER_STATE_FIELDS = (
+    (0x08, "cull_mode", "CullMode"),
+    (0x0C, "z_write", "bool"),
+    (0x10, "z_func", "CompareFunc"),
+    (0x14, "z_bias", "float"),
+    (0x18, "z_slope_scale_bias", "float"),
+    (0x1C, "stencil", "bool"),
+    (0x20, "stencil_func", "CompareFunc"),
+    (0x24, "stencil_ref", "int"),
+    (0x28, "stencil_op_pass", "StencilOp"),
+    (0x2C, "stencil_op_fail", "StencilOp"),
+    (0x30, "stencil_op_z_fail", "StencilOp"),
+    (0x34, "alpha_test", "bool"),
+    (0x38, "alpha_test_func", "CompareFunc"),
+    (0x3C, "alpha_test_ref", "byte"),
+    (0x40, "alpha_mask", "bool"),
+    (0x44, "fog", "bool"),
+    (0x48, "fill_mode", "FillMode"),
+    (0x4C, "color_write", "bool"),
+    (0x50, "alpha_write", "bool"),
+    (0x54, "blend", "bool"),
+    (0x58, "blend_op", "BlendOp"),
+    (0x5C, "src_blend", "BlendFactor"),
+    (0x60, "dst_blend", "BlendFactor"),
+    (0x64, "tex_factor", "rgba"),
+)
+RENDER_ORDER_AT = 0x00
+VERTEX_PREPROCESS_AT = 0x04
+
+
+def render_state(shader_pass: ShaderPass, build: str) -> dict:
+    """``73`` CH2: a pass's render order and render state by name. Enum fields give
+    ``{"value", "name"}`` (name None when the enum has no such value); booleans are True or False when
+    stored as 0 or 1, else the stored number; ``tex_factor`` is the stored word. Switch and x360 (x360 by
+    the shared type table); ps3 raises ``FormatError``."""
+    from .effects import enum_names
+
+    if build == "ps3":
+        raise FormatError("ps3 render parameters are not established")
+    order = build_order(build)
+    raw = bytes(shader_pass.record.raw)
+    if len(raw) < 0x68:
+        raise FormatError(f"pass record of {len(raw)} bytes", 0)
+
+    def enum(kind: str, value: int) -> dict:
+        return {"value": value, "name": enum_names(kind).get(value)}
+
+    out = {
+        "render_order": fstruct.unpack_from(order + "I", raw, RENDER_ORDER_AT)[0],
+        "vertex_preprocess": enum("VertexPreprocessStep",
+                                  fstruct.unpack_from(order + "I", raw, VERTEX_PREPROCESS_AT)[0]),
+    }
+    for at, key, kind in RENDER_STATE_FIELDS:
+        if kind == "float":
+            out[key] = fstruct.unpack_from(order + "f", raw, at)[0]
+            continue
+        if kind == "byte":
+            out[key] = raw[at]
+            continue
+        value = fstruct.unpack_from(order + "I", raw, at)[0]
+        if kind == "bool":
+            out[key] = bool(value) if value in (0, 1) else value
+        elif kind in ("int", "rgba"):
+            out[key] = value
+        else:
+            out[key] = enum(kind, value)
+    return out
+
+
+# ShaderTex values with two names: the range markers give way to the slot's own name.
+_SLOT_ALIASES = {1: "SHADERTEX_DIFFUSE", 26: "SHADERTEX_OVERLAY_ARCANE_DEATH"}
+
+_INTERFACE_NAME = re.compile(rb"(?<=\x00)(?:in_|vs_|SV_|gl_|_)[A-Za-z0-9_]+(?=\x00)")
+
+
+def program_interface(program: ShaderProgram) -> dict:
+    """``73`` CH4: the interface names a Switch program record carries as text: ``inputs`` (vertex:
+    ``in_*`` streams; pixel: ``vs_*`` interpolated values), ``outputs`` (vertex: ``vs_*`` and
+    ``gl_Position``; pixel: ``SV_Target*``) and ``samplers`` (``_*t``, pixel programs). Each list is
+    sorted without duplicates. ps3 and x360 records carry no names: every list is empty."""
+    found = {m.group().decode("ascii") for m in _INTERFACE_NAME.finditer(bytes(program.raw))}
+    vertex = program.stage == "vertex"
+    inputs = sorted(n for n in found if n.startswith("in_" if vertex else "vs_"))
+    if vertex:
+        outputs = sorted(n for n in found if n.startswith("vs_") or n == "gl_Position")
+    else:
+        outputs = sorted(n for n in found if n.startswith("SV_"))
+    samplers = sorted(n for n in found if n.startswith("_") and n.endswith("t") and not n.startswith("__"))
+    return {"inputs": inputs, "outputs": outputs, "samplers": samplers}
+
+
+def shader_summary(shader: ShaderFile) -> dict:
+    """``73`` CH9: per pass, the render state (not on ps3), the stages and the program interfaces; the
+    view of ``d3sno shader``."""
+    from .effects import enum_names
+
+    slots, modes, filters = (enum_names(e) for e in ("ShaderTex", "TextureAddressMode", "FilterMode"))
+    slots.update(_SLOT_ALIASES)
+    passes = []
+    for p in shader.passes:
+        entry = {"index": p.index}
+        if shader.build != "ps3":
+            entry["render_state"] = render_state(p, shader.build)
+        entry["stages"] = [{
+            "slot": s.slot_type, "slot_name": slots.get(s.slot_type),
+            "address": [modes.get(m, m) for m in s.address_modes],
+            "filter": filters.get(s.filter, s.filter), "mip_bias": s.mip_bias,
+        } for s in p.stages]
+        entry["programs"] = {pr.stage: program_interface(pr) for pr in shader.programs
+                             if pr.pass_index == p.index}
+        passes.append(entry)
+    return {"build": shader.build, "flags": shader.flags, "pass_count": shader.pass_count,
+            "passes": passes, "problems": list(shader.problems)}
 
 
 # --- Replacement (W15-A14) -----------------------------------------------------------------------
